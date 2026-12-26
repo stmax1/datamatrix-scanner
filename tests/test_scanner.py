@@ -1251,28 +1251,28 @@ def test_shape_background(monkeypatch, tmp_path):
         o.img.paste(color, (0, 0, *o.img.size)); key("2"); mouse([(200, 200), (400, 300)]); prep(o, sel, mouse, key)
         finish(action); return got.pop() if action == "copy" else None
     try:
-        assert shot(dark).getpixel((2, 2)) == (0, 0, 0) and shot(light).getpixel((2, 2)) == (255, 255, 255)
+        assert shot(dark).getpixel((2, 2)) == (255, 255, 255) and shot(light).getpixel((2, 2)) == (0, 0, 0)   # контраст
         def press(o, sel, mouse, key):
             assert "авто" in sel["bgbtn"][2].text
             sel["bgbtn"][2].command(); assert m.SHOT_SHAPE_BG == "black" and "чёрный" in sel["bgbtn"][2].text
             key("1"); assert sel["bgbtn"] is None                               # прямоугольнику фон не нужен
             key("4"); assert m.SHOT_SHAPE_BG == "black"; key("2"); assert sel["bgbtn"]
-        assert shot(light, press).getpixel((2, 2)) == (0, 0, 0)
+        assert shot(dark, press).getpixel((2, 2)) == (0, 0, 0)
         assert m.json.load(open(m.SETTINGS_FILE, encoding="utf-8"))["SHOT_SHAPE_BG"] == "black"
         monkeypatch.setattr(app.hotkeys, "apply", lambda keys: []); monkeypatch.setattr(app.hotkeys, "apply_current", lambda: [])
         app.open_settings(); r.update(); dlg = app.settings_dlg; assert dlg.shape_bg.get() == "black"
-        assert shot(dark, lambda o, sel, mouse, key: key("4")).getpixel((2, 2)) == (255, 255, 255)   # клавишей — белый
+        assert shot(light, lambda o, sel, mouse, key: key("4")).getpixel((2, 2)) == (255, 255, 255)   # клавишей — белый
         assert dlg.shape_bg.get() == "white" and not dlg.dirty()                # открытые настройки не отстали
         dlg.shape_bg.set("auto"); assert dlg.dirty(); dlg.save(); assert m.SHOT_SHAPE_BG == "auto"
         # две области: фон один на весь кадр, в углах и промежутке; редактор перекладывает с тем же фоном
         def two(o, sel, mouse, key):
             key("1"); key("2"); mouse([(500, 200), (600, 300)], 1); assert len(sel["regions"]) == 2
         app.multi_layout = "row"; im = shot(dark, two); assert im.size == (308, 100)
-        assert {im.getpixel(p) for p in ((2, 2), (204, 50), (210, 2))} == {(0, 0, 0)}
+        assert {im.getpixel(p) for p in ((2, 2), (204, 50), (210, 2))} == {(255, 255, 255)}
         eds = []; monkeypatch.setattr(m, "ShotEditor", lambda *a, _E=m.ShotEditor, **k: eds.append(_E(*a, **k)) or eds[-1])
         shot(dark, two, "edit"); r.update(); ed = eds[0]
         ed.set_layout("column"); assert ed.img.size == (200, 208)
-        assert {ed.img.getpixel(p) for p in ((2, 2), (100, 104), (150, 150))} == {(0, 0, 0)}
+        assert {ed.img.getpixel(p) for p in ((2, 2), (100, 104), (150, 150))} == {(255, 255, 255)}
         ed.close(force=True)
     finally:
         app.multi_layout = "column"; r.destroy()
@@ -1285,10 +1285,10 @@ def test_auto_background_looks_at_the_edge(monkeypatch):
     im = Image.new("RGB", (400, 400), "white"); d = ImageDraw.Draw(im)
     d.ellipse((100, 100, 300, 300), fill="black"); d.ellipse((130, 130, 270, 270), fill="white")
     oval = lambda box: (im, box, "ellipse", None)
-    assert m.pick_shape_bg([oval((100, 100, 300, 300))]) == "black" and m.pick_shape_bg([oval((130, 130, 270, 270))]) == "white"
+    assert m.pick_shape_bg([oval((100, 100, 300, 300))]) == "white" and m.pick_shape_bg([oval((130, 130, 270, 270))]) == "black"
     assert m.pick_shape_bg([(im, (0, 0, 50, 50), "rect", None)]) == "white" and m.pick_shape_bg([]) == "white"
-    assert m.pick_shape_bg([(im, (150, 105, 250, 125), "free", [(0, 0), (1, 0), (1, 1), (0, 1)])]) == "black"
-    monkeypatch.setattr(m, "SHOT_SHAPE_BG", "white"); assert m.pick_shape_bg([oval((100, 100, 300, 300))]) == "white"
+    assert m.pick_shape_bg([(im, (150, 105, 250, 125), "free", [(0, 0), (1, 0), (1, 1), (0, 1)])]) == "white"
+    monkeypatch.setattr(m, "SHOT_SHAPE_BG", "black"); assert m.pick_shape_bg([oval((100, 100, 300, 300))]) == "black"
 
 
 @pytest.mark.skipif(not os.environ.get("DISPLAY") and sys.platform != "win32", reason="нужен экран")
@@ -1299,22 +1299,22 @@ def test_ellipse_and_freehand(monkeypatch):
     try:
         for sym, path in (("2", [(200, 200), (400, 300)]), ("3", [(300, 200), (400, 300), (200, 300), (300, 205)])):
             o, sel, finish, mouse, key = _picker(app, m)
-            o.img.paste((10, 120, 200), (0, 0, *o.img.size))
+            o.img.paste((150, 200, 240), (0, 0, *o.img.size))
             key(sym); mouse(path); assert sel["box"] == (200, 200, 400, 300)
             finish("copy"); im = got.pop()
-            assert im.size == (200, 100) and im.getpixel((100, 60)) == (10, 120, 200)
-            assert im.getpixel((2, 2)) == im.getpixel((197, 2)) == (0, 0, 0)         # за контуром — чёрное: картинка тёмная
+            assert im.size == (200, 100) and im.getpixel((100, 60)) == (150, 200, 240)
+            assert im.getpixel((2, 2)) == im.getpixel((197, 2)) == (0, 0, 0)         # за контуром — чёрное: картинка светлая
             for action, name in (("code", "process"), ("text", "ocr")):               # распознаванию — белое
                 o, sel, finish, mouse, key = _picker(app, m)
                 monkeypatch.setattr(app, name, lambda im, *a, **k: got.append(im))
-                o.img.paste((10, 120, 200), (0, 0, *o.img.size)); key(sym); mouse(path); finish(action)
+                o.img.paste((150, 200, 240), (0, 0, *o.img.size)); key(sym); mouse(path); finish(action)
                 end = time.time() + 3
                 while not got and time.time() < end: r.update()
-                im = got.pop(); assert im.getpixel((2, 2)) == (255, 255, 255) and im.getpixel((100, 60)) == (10, 120, 200)
+                im = got.pop(); assert im.getpixel((2, 2)) == (255, 255, 255) and im.getpixel((100, 60)) == (150, 200, 240)
         o, sel, finish, mouse, key = _picker(app, m)
-        o.img.paste((10, 120, 200), (0, 0, *o.img.size)); mouse([(200, 200), (400, 300)])
+        o.img.paste((150, 200, 240), (0, 0, *o.img.size)); mouse([(200, 200), (400, 300)])
         key("2"); assert sel["active"].shape == "ellipse"                      # выделенное — в овал и обратно
-        key("1"); finish("copy"); assert got.pop().getpixel((2, 2)) == (10, 120, 200)
+        key("1"); finish("copy"); assert got.pop().getpixel((2, 2)) == (150, 200, 240)
     finally:
         r.destroy()
 

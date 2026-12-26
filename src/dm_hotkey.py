@@ -24,7 +24,7 @@ PANEL_POS = []                    # место панелей скриншота
 THEME = "dark"                    # оформление: "dark" — тёмное, "light" — светлое, "hacker" — чёрное с зелёным
 SHOT_SEARCH = False               # поиск по тексту на скриншотах: читать их в фоне (текст хранится рядом с настройками)
 SHOT_AUTOSAVE = False            # сохранять каждый скриншот в папку автоматически
-SHOT_SHAPE_BG = "auto"           # фон вокруг овала и контура от руки: "auto" — под картинку, "black" — чёрный, "white" — белый
+SHOT_SHAPE_BG = "auto"           # фон вокруг овала и контура от руки: "auto" — контрастный, "black" — чёрный, "white" — белый
 DATED_FOLDERS = True             # раскладывать скриншоты и записи по папкам: «2026-11 Ноябрь\2026-11-01»
 RUN_AS_ADMIN = False             # работать с правами администратора — горячие клавиши срабатывают и поверх окон администратора
 HOTKEY_REC = "ctrl+alt+r"        # запись экрана (выделить область); повторное нажатие — остановить
@@ -3075,7 +3075,7 @@ class SettingsPage:
         for val, txt in SHAPE_BGS:
             tk.Radiobutton(row, text=txt, value=val, variable=self.shape_bg, bg=C["surf"], fg=C["ink"], font=(F_UI, 10),
                            activebackground=C["surf"], selectcolor=C["surf"], highlightthickness=0, bd=0).pack(side="left", padx=(0, 10))
-        tk.Label(sec, text="Авто: тёмная картинка — чёрный, светлая — белый. При съёмке меняется кнопкой «Фон вокруг» или клавишей 4.", bg=C["surf"],
+        tk.Label(sec, text="Авто: тёмная картинка — белый, светлая — чёрный. При съёмке меняется кнопкой «Фон вокруг» или клавишей 4.", bg=C["surf"],
                  fg=C["muted"], font=(F_UI, 9), anchor="w").pack(fill="x")
 
         sec = self.section(body, "Место на диске")
@@ -5628,13 +5628,13 @@ def edge_histogram(img, box, shape, pts):
 
 def pick_shape_bg(items):
     """Фон вокруг фигур, один на весь кадр. items — [(снимок, рамка, форма, точки), …].
-    Авто: у края тёмная картинка — чёрный, светлая — белый."""
+    Авто — для контраста, чтобы фигуру было видно: у края тёмная картинка — белый, светлая — чёрный."""
     if SHOT_SHAPE_BG in ("black", "white"): return SHOT_SHAPE_BG
     hists = [edge_histogram(*it) for it in items if it[2] != "rect"]
     hist = [sum(v) for v in zip(*hists)]; total, acc = sum(hist), 0
     for level, n in enumerate(hist):
         acc += n
-        if total and acc * 2 >= total: return "black" if level < 128 else "white"
+        if total and acc * 2 >= total: return "white" if level < 128 else "black"
     return "white"
 
 def shaped_crop(img, box, shape="rect", pts=None, bg="black"):
@@ -6182,7 +6182,7 @@ class App:
             if shaped():                                         # фон вокруг фигуры — там же, под панелью
                 name = dict(SHAPE_BGS).get(SHOT_SHAPE_BG, "Авто")
                 bgbtn = Tile(cv, cycle_bg, text=f"◐  Фон вокруг: {name.lower()}", height=34, style="outline", bg=C["surf"],
-                             tip="Фон вокруг овала и контура.\nАвто: тёмная картинка — чёрный, светлая — белый.\nЩёлкните, чтобы сменить   4")
+                             tip="Фон вокруг овала и контура.\nАвто: тёмная картинка — белый, светлая — чёрный.\nЩёлкните, чтобы сменить   4")
                 sel["bgbtn"] = (cv, cv.create_window(0, 0, window=bgbtn, anchor="ne"), bgbtn)
             one = bool(a.ed) and pw + bw <= W - 8                # одна строка; на узком экране — две
             if a.ed:
