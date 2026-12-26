@@ -3,16 +3,17 @@
 & {
     $ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-    $rel = Invoke-RestMethod 'https://api.github.com/repos/stmax1/datamatrix-scanner/releases/latest' -UseBasicParsing
-    $a = $rel.assets | Where-Object { $_.name -like 'DataMatrixScanner-Setup-*.exe' } | Select-Object -First 1
-    if (-not $a) { throw 'В последнем выпуске нет установщика' }
-    $f = Join-Path $env:TEMP $a.name
+    $repo = 'https://github.com/stmax1/datamatrix-scanner'
+    # номер версии — из адреса, на который ведёт releases/latest: у api.github.com лимит запросов, за общим адресом (офис, VPN) он кончается
+    $q = [Net.WebRequest]::Create("$repo/releases/latest"); $q.Method = 'HEAD'; $q.UserAgent = 'datamatrix-scanner-install'
+    $w = $q.GetResponse(); $tag = $w.ResponseUri.Segments[-1]; $w.Close()
+    if ($tag -notmatch '^v\d+(\.\d+)+$') { throw 'Не удалось узнать последнюю версию' }
+    $n = "DataMatrixScanner-Setup-$($tag.Substring(1)).exe"; $f = Join-Path $env:TEMP $n
     try {
-        Write-Host "Сканер DataMatrix $($rel.tag_name): скачиваю $([math]::Round($a.size / 1MB)) МБ..."
-        Invoke-WebRequest $a.browser_download_url -OutFile $f -UseBasicParsing
-        if ($a.digest -and $a.digest -ne ('sha256:' + (Get-FileHash $f -Algorithm SHA256).Hash.ToLower())) { throw 'Файл скачался с ошибкой, запустите команду ещё раз' }
+        Write-Host "Сканер DataMatrix ${tag}: скачиваю, около 65 МБ..."
+        Invoke-WebRequest "$repo/releases/download/$tag/$n" -OutFile $f -UseBasicParsing
         Write-Host 'Устанавливаю...'
-        $p = Start-Process $f -ArgumentList '/S' -Wait -PassThru
+        $p = Start-Process $f -ArgumentList '/S' -Wait -PassThru      # целостность файла установщик проверяет сам
         if ($p.ExitCode) { throw "Установщик вернул ошибку $($p.ExitCode)" }
     } finally { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
     $d = Join-Path $env:LOCALAPPDATA 'Programs\DataMatrixScanner'

@@ -14,6 +14,7 @@ jobs:
   install:
     runs-on: windows-latest
     strategy:
+      fail-fast: false
       matrix:
         shell: [powershell, pwsh]
     steps:
