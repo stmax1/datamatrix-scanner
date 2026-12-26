@@ -1609,3 +1609,38 @@ def test_shots_page_search(monkeypatch, tmp_path):
         res.add(Image.new("RGB", (50, 50)), [], 1, "тест"); r.update()
     finally:
         r.destroy()
+
+
+def test_old_shots(monkeypatch, tmp_path):
+    """Уборка: возраст — по имени файла, чужие картинки не попадают."""
+    import datetime as dt
+    monkeypatch.setattr(m, "SHOT_DIR", str(tmp_path)); now = dt.datetime(2026, 12, 26)
+    for n in ("Скриншот 2026-12-20 10-00-00.png", "Скриншот 2026-10-01 10-00-00.png", "Скриншот 2025-01-01 10-00-00 (2).png",
+              "Отпуск 2019.jpg", "Скриншот 2020.png", "Скриншот 2020-13-45 10-00-00.png"): (tmp_path / n).write_bytes(b"x" * 10)
+    names = lambda d: sorted(os.path.basename(p) for p, _ in m.old_shots(d, now))
+    assert names(30) == ["Скриншот 2025-01-01 10-00-00 (2).png", "Скриншот 2026-10-01 10-00-00.png"] and names(365) == ["Скриншот 2025-01-01 10-00-00 (2).png"]
+    assert [m.size_text(n) for n in (0, 900, 2_400_000, 1_530_000_000)] == ["0", "1 КБ", "2 МБ", "1,5 ГБ"]
+    if sys.platform == "win32" and os.environ.get("CI"):                       # настоящая корзина — только на сервере сборки
+        p = [str(tmp_path / n) for n in ("Отпуск 2019.jpg", "Скриншот 2020.png")]
+        assert m.to_trash(p) and not any(map(os.path.exists, p)) and len(os.listdir(tmp_path)) == 4
+
+
+@pytest.mark.skipif(not os.environ.get("DISPLAY") and sys.platform != "win32", reason="нужен экран")
+def test_settings_tabs(monkeypatch, tmp_path):
+    from tkinter import messagebox
+    monkeypatch.setattr(m, "SHOT_DIR", str(tmp_path)); p = tmp_path / "Скриншот 2020-01-01 10-00-00.png"; p.write_bytes(b"x" * 2000)
+    monkeypatch.setattr(m, "SETTINGS_FILE", str(tmp_path / "set.json"))
+    app = m.App(); r = app.root
+    try:
+        res = app.results; res.show_page("settings"); dlg = app.settings_dlg; r.update()
+        shown = lambda: [k for k, b in app.settings_dlg.bodies.items() if b.winfo_manager()]
+        assert shown() == ["keys"]; dlg.v_beep.set(not dlg.v_beep.get()); want = dlg.v_beep.get()
+        for k in dlg.tabs: dlg.tabs[k].command(); r.update(); assert shown() == [k] and dlg.dirty()
+        dlg.show_tab("shots"); assert dlg.usage.cget("text") == "Снимков: 1, занято 2 КБ"
+        app.set_theme("light"); r.update(); assert shown() == ["shots"] and app.settings_dlg.v_beep.get() is want   # вкладка и ввод на месте
+        gone = []; monkeypatch.setattr(m, "to_trash", lambda x: gone.extend(x) or True); dlg = app.settings_dlg
+        monkeypatch.setattr(messagebox, "askyesno", lambda *a, **k: False); dlg.drop_old(m.old_shots(30), "месяца"); assert gone == []
+        monkeypatch.setattr(messagebox, "askyesno", lambda *a, **k: True); dlg.drop_old(m.old_shots(30), "месяца"); assert gone == [str(p)]
+        app.set_theme("dark"); r.update()
+    finally:
+        r.destroy()

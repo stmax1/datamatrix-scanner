@@ -2319,6 +2319,7 @@ class ResultsWindow:
     def __init__(self, app):
         self.app = app
         self.shot_day = self.log_day = None                  # какой день открыт на страницах «Скриншоты» и «Журнал»
+        self.settings_tab = "keys"
         self.shot_find = self.log_find = ""                                   # что ищут в журнале — не теряется при смене дня
         self.all_codes, self.cards, self.records = [], [], []   # records — чтобы собрать карточки заново в другой теме
         w = self.win = tk.Toplevel(app.root)
@@ -2977,10 +2978,15 @@ class SettingsPage:
         bar = tk.Frame(outer, bg=C["bg"]); bar.pack(side="bottom", fill="x", pady=(8, 0))
         self.status = tk.Label(outer, text="", bg=C["bg"], fg=C["bad"], font=(F_UI, 9), wraplength=820, justify="left", anchor="w")
         self.status.pack(side="bottom", fill="x", pady=(6, 0))
+        tabs = tk.Frame(outer, bg=C["bg"]); tabs.pack(fill="x", pady=(10, 0))
         self.scroller = Scroller(outer); self.scroller.pack(fill="both", expand=True)
-        body = right = tk.Frame(self.scroller.inner, bg=C["bg"], padx=2); body.pack(fill="both", expand=True, padx=(0, 10))
+        self.tabs, self.bodies = {}, {}
+        for key, title in (("keys", "Клавиши"), ("codes", "Коды"), ("text", "Текст"), ("shots", "Скриншоты"), ("video", "Видео"), ("common", "Общее")):
+            b = self.tabs[key] = app.results.btn(tabs, title, lambda k=key: self.show_tab(k), small=True); b.pack(side="left", padx=(0, 6))
+            self.bodies[key] = tk.Frame(self.scroller.inner, bg=C["bg"], padx=2)
 
         # --- горячие клавиши ---
+        body = self.bodies["keys"]
         sec = self.section(body, "Горячие клавиши",
                            "Кликните по полю и нажмите новое сочетание. Esc — отменить ввод.")
         self.fields = {}
@@ -3001,6 +3007,7 @@ class SettingsPage:
             self.fields[key] = f
 
         # --- буфер обмена ---
+        body = right = self.bodies["codes"]
         sec = self.section(body, "Разделитель GS при копировании")
         self.gs = tk.StringVar(value=GS_MODE)
         for val, txt in (("char", "Символ GS (0x1D) — для API Честного знака и ТСД"), ("tag", "Текст <GS>"),
@@ -3019,6 +3026,7 @@ class SettingsPage:
         self.v_warn = self.check(sec, "Предупреждать, если код не GS1 (нет FNC1)", WARN_NOT_GS1)
 
         # --- текст ---
+        right = self.bodies["text"]
         sec = self.section(right, "Распознавание текста")
         self.engine = tk.StringVar(value=OCR_ENGINE)
         for val, txt in (("new", "Точное (русский и английский)" if OCR_MODELS else "Точное — нет в этой сборке, нужен новый установщик"),
@@ -3042,7 +3050,8 @@ class SettingsPage:
                      bg=C["surf"], fg=C["bad"], font=(F_UI, 8), wraplength=400, justify="left", anchor="w").pack(fill="x")
         self.v_lines = self.check(sec, "Сохранять переносы строк при копировании", OCR_KEEP_LINES)
 
-        # --- уведомления ---
+        # --- скриншоты ---
+        body = self.bodies["shots"]
         sec = self.section(body, "Скриншоты")
         row = tk.Frame(sec, bg=C["surf"]); row.pack(fill="x")
         tk.Label(row, text="Папка", bg=C["surf"], fg=C["ink"], font=(F_UI, 10), width=6, anchor="w").pack(side="left")
@@ -3060,6 +3069,15 @@ class SettingsPage:
         self.v_find = self.check(sec, "Поиск по тексту на скриншотах (сканер читает их в фоне)", SHOT_SEARCH) if OCR_MODELS else None
         self.v_dated = self.check(sec, "Раскладывать скриншоты и записи по папкам: месяц → день", DATED_FOLDERS)
 
+        sec = self.section(body, "Место на диске")
+        row = tk.Frame(sec, bg=C["surf"]); row.pack(fill="x")
+        self.usage = tk.Label(row, bg=C["surf"], fg=C["ink"], font=(F_UI, 10), anchor="w"); self.usage.pack(side="left")
+        if IS_WIN:
+            self.b_old = app.results.btn(row, "Убрать старые…", self.old_menu, small=True); self.b_old.pack(side="right")
+            tk.Label(sec, text="Старые снимки уйдут в корзину Windows. Другие картинки в этой папке не затрагиваются.", bg=C["surf"], fg=C["muted"],
+                     font=(F_UI, 9), anchor="w").pack(fill="x", pady=(4, 0))
+
+        right = self.bodies["video"]
         sec = self.section(right, "Запись экрана")
         row = tk.Frame(sec, bg=C["surf"]); row.pack(fill="x")
         tk.Label(row, text="Формат", bg=C["surf"], fg=C["ink"], font=(F_UI, 10), width=8, anchor="w").pack(side="left")
@@ -3089,10 +3107,12 @@ class SettingsPage:
         tk.Button(row, text="Выбрать…", command=pick_rec, bg=C["surf"], fg=C["ink"], relief="flat", bd=0, cursor="hand2",
                   font=(F_UI, 9), activebackground=C["accent_soft"]).pack(side="left", padx=(6, 0))
 
+        right = self.bodies["common"]
         sec = self.section(right, "После сканирования")
         self.v_win = self.check(sec, "Показывать окно результатов", SHOW_WINDOW)
         self.v_toast = self.check(sec, "Всплывающее уведомление в углу экрана", SHOW_TOAST)
         self.v_beep = self.check(sec, "Звук", BEEP)
+        sec = self.section(right, "Программа")
         self.v_upd = self.check(sec, "Сообщать о новых версиях (проверка на GitHub)", UPDATE_CHECK)
         if IS_WIN:
             self.v_admin = self.check(sec, "Работать поверх окон администратора (cmd, PowerShell, диспетчер задач)", RUN_AS_ADMIN)
@@ -3107,6 +3127,33 @@ class SettingsPage:
         app.results.btn(bar, "Сбросить всё", self.reset).pack(side="left")
         self.base = self.state()
         for v in self.vars().values(): v.trace_add("write", lambda *_: self.mark())
+        self.show_tab(app.results.settings_tab)
+
+    def show_tab(self, key):
+        self.app.results.settings_tab = key
+        for k, b in self.tabs.items():
+            b.set(selected=k == key)
+            if k != key: self.bodies[k].pack_forget()
+        self.bodies[key].pack(fill="both", expand=True, padx=(0, 10)); self.scroller.cv.yview_moveto(0)
+        if key == "shots": self.show_usage()
+
+    def show_usage(self):
+        x = shot_files(); self.usage.configure(text=f"Снимков: {len(x)}, занято {size_text(sum(s for _, _, s in x))}")
+
+    def old_menu(self):
+        items = []
+        for days, name in ((30, "месяца"), (91, "трёх месяцев"), (182, "полугода"), (365, "года")):
+            x = old_shots(days)
+            if x: items.append((f"Старше {name}: {len(x)} шт., {size_text(sum(s for _, s in x))}", "", lambda x=x, n=name: self.drop_old(x, n)))
+        if items: popup(self.b_old, items)
+        else: self.app.results.flash("Снимков старше месяца нет")
+
+    def drop_old(self, files, name):
+        from tkinter import messagebox
+        if not messagebox.askyesno("Убрать старые снимки", f"Отправить в корзину снимки старше {name}: {len(files)} шт., {size_text(sum(s for _, s in files))}?",
+                                   parent=self.win, default="no"): return
+        ok = to_trash([p for p, _ in files]); self.show_usage()
+        self.app.results.flash(f"В корзине: {len(files)}" if ok else "Убрать удалось не всё")
 
     def vars(self):
         return {k: v for k, v in vars(self).items() if isinstance(v, tk.Variable)}
@@ -6829,8 +6876,8 @@ def history_lines(limit=50_000_000):
     if n > limit: lines = lines[1:]                          # первая строка могла попасть наполовину
     return [l.replace(GS, "<GS>") for l in reversed(lines) if l.strip()]
 
-def saved_shots():
-    """[(когда, путь)] всех сохранённых скриншотов, новые сверху. scandir отдаёт даты сразу — быстро и на тысячах файлов."""
+def shot_files():
+    """[(когда, путь, размер)] всех сохранённых скриншотов, новые сверху. scandir отдаёт даты сразу — быстро и на тысячах файлов."""
     found, todo = [], [shot_dir()]
     while todo:
         try:
@@ -6838,9 +6885,34 @@ def saved_shots():
                 for e in it:
                     if e.is_dir(follow_symlinks=False): todo.append(e.path)
                     elif e.name.lower().endswith((".png", ".jpg", ".jpeg")):
-                        found.append((datetime.datetime.fromtimestamp(e.stat().st_mtime), e.path))
+                        x = e.stat(); found.append((datetime.datetime.fromtimestamp(x.st_mtime), e.path, x.st_size))
         except OSError: pass
     return sorted(found, reverse=True)
+
+def saved_shots(): return [(w, p) for w, p, _ in shot_files()]
+
+def old_shots(days, now=None):
+    """[(путь, размер)] снимков старше стольких дней. Только файлы, которые назвал сам сканер, и дата — из имени:
+    в папке могут лежать и чужие картинки, их не трогаем."""
+    edge, out = (now or datetime.datetime.now()) - datetime.timedelta(days), []
+    for _, p, size in shot_files():
+        k = re.fullmatch(r"Скриншот (\d{4}-\d\d-\d\d \d\d-\d\d-\d\d)( \(\d+\))?\.png", os.path.basename(p))
+        try:
+            if k and datetime.datetime.strptime(k.group(1), "%Y-%m-%d %H-%M-%S") < edge: out.append((p, size))
+        except ValueError: pass
+    return out
+
+def size_text(n):
+    return f"{n / 1e9:.1f} ГБ".replace(".", ",") if n >= 1e9 else f"{max(1, round(n / 1e6))} МБ" if n >= 5e5 else f"{max(1, round(n / 1e3))} КБ" if n else "0"
+
+def to_trash(paths):
+    """Файлы — в корзину Windows. Если корзины на диске нет, Windows сама спросит, удалять ли насовсем."""
+    class Op(ctypes.Structure):
+        _fields_ = [("hwnd", ctypes.c_void_p), ("func", ctypes.c_uint), ("src", ctypes.c_void_p), ("dst", ctypes.c_void_p),
+                    ("flags", ctypes.c_ushort), ("aborted", ctypes.c_int), ("maps", ctypes.c_void_p), ("title", ctypes.c_wchar_p)]
+    buf = ctypes.create_unicode_buffer("\0".join(map(os.path.normpath, paths)) + "\0")     # второй ноль добавит сам буфер
+    op = Op(func=3, src=ctypes.cast(buf, ctypes.c_void_p), flags=0x40 | 0x10 | 0x4000)       # в корзину, без вопросов; насовсем — спросить
+    return ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op)) == 0 and not op.aborted
 
 class ShotIndex:
     """Текст на скриншотах — для поиска. Читает их по одному в фоне одним потоком с низким приоритетом и ждёт,
