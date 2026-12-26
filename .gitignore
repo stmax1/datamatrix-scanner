@@ -1,0 +1,14 @@
+# сборка
+build/
+dist/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# данные программы при запуске из исходников
+settings.json
+dm_history.txt
+command.txt
+ocr_debug.txt
+ocr_last.png
+ocr_spaced_*.png

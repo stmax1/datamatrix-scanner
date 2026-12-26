@@ -1,0 +1,7 @@
+* text=auto
+*.bat text eol=crlf
+*.nsi text eol=crlf
+*.png binary
+*.ico binary
+*.bmp binary
+web/index.html linguist-generated=true -diff

@@ -1,0 +1,121 @@
+name: Сборка
+
+# push в main — проверка и сборка (файлы в «Artifacts» запуска);
+# тег вида v1.2.3 — то же самое + выпуск (Release) с установщиком, переносной версией и веб-версией.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Зависимости
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q python3-tk
+          pip install zxing-cpp pillow mss pytest   # без pystray/pynput: тестам окно не нужно
+      - name: Тесты
+        run: pytest -q
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: NSIS и инструменты
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q nsis
+          pip install zstandard packaging
+      - name: Кэш пакетов conda-forge / PyPI
+        uses: actions/cache@v4
+        with:
+          path: build/cache
+          key: cache-${{ hashFiles('tools/build_installer.py') }}
+      - name: Установщик
+        run: python tools/build_installer.py
+      - name: Переносная версия
+        run: python tools/build_portable.py
+      - name: Веб-версия
+        run: |
+          python tools/build_web.py
+          cp web/index.html dist/datamatrix-scanner.html
+          cp src/dm_hotkey.py dist/dm_hotkey.py   # его скачивает кнопка «Обновить» в программе
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DataMatrixScanner
+          path: dist/*
+
+  # установщик и тесты на настоящей Windows; выпуск — только если всё прошло
+  windows:
+    needs: build
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: DataMatrixScanner
+          path: dist
+      - name: Установка
+        run: |
+          $setup = Get-ChildItem dist\DataMatrixScanner-Setup-*.exe
+          Start-Process $setup.FullName -ArgumentList '/S' -Wait
+          $d = "$env:LOCALAPPDATA\Programs\DataMatrixScanner"
+          foreach ($f in 'DataMatrixScanner.exe', 'python.exe', 'Uninstall.exe', 'app\dm_hotkey.py', 'app\installed.flag') {
+            if (-not (Test-Path "$d\$f")) { throw "после установки нет $f" } }
+          if ((Get-FileHash "$d\app\dm_hotkey.py").Hash -ne (Get-FileHash dist\dm_hotkey.py).Hash) { throw 'в установщике не тот файл программы' }
+      - name: Распознавание установленной программой
+        run: |
+          $env:PYTHONUTF8 = '1'; [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          $o = & "$env:LOCALAPPDATA\Programs\DataMatrixScanner\python.exe" "$env:LOCALAPPDATA\Programs\DataMatrixScanner\app\dm_hotkey.py" --test web\samples\gs1.png | Out-String
+          $o; if ($o -notmatch 'GS1') { throw 'код не распознан' }
+      - name: Запуск и выход
+        run: |
+          $d = "$env:LOCALAPPDATA\Programs\DataMatrixScanner"
+          $p = Start-Process "$d\DataMatrixScanner.exe" -ArgumentList "`"$d\app\dm_hotkey.py`" --autostart" -PassThru
+          Start-Sleep 15
+          if ($p.HasExited) { throw "сканер закрылся сам, код $($p.ExitCode)" }
+          Set-Content "$env:APPDATA\DataMatrixScanner\command.txt" 'quit' -NoNewline
+          if (-not $p.WaitForExit(15000)) { throw 'сканер не закрылся по команде' }
+      - name: Тесты с окнами
+        run: |
+          $env:PYTHONUTF8 = '1'; $env:DM_FAKE_SCREEN = '1'
+          $py = "$env:LOCALAPPDATA\Programs\DataMatrixScanner\python.exe"
+          python -m pip install -q --target "$env:RUNNER_TEMP\pt" --python-version 3.12 --only-binary=:all: pytest
+          $env:PYTHONPATH = "$env:RUNNER_TEMP\pt"
+          & $py -m pytest -q -p no:cacheprovider
+          if ($LASTEXITCODE) { throw 'тесты не прошли' }
+      - name: Удаление
+        run: |
+          $d = "$env:LOCALAPPDATA\Programs\DataMatrixScanner"
+          Start-Process "$d\Uninstall.exe" -ArgumentList '/S' -Wait; Start-Sleep 8
+          if (Test-Path "$d\app") { throw 'после удаления осталась программа' }
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: windows
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: DataMatrixScanner
+          path: dist
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

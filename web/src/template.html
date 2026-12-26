@@ -1,0 +1,352 @@
+<title>Сканер DataMatrix</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Condensed:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: one working column — приёмник файлов сверху, ниже карточки результатов по каждому изображению */
+:root{
+  --bg:#eef0f3; --surface:#ffffff; --ink:#15191f; --muted:#5d6672; --line:#d5dae1;
+  --accent:#1f4fd1; --accent-ink:#ffffff; --accent-soft:#e3eafc;
+  --ok:#17794a; --ok-soft:#e1f3ea; --bad:#b4232c; --bad-soft:#fbe6e7; --gs:#8a5a00; --gs-soft:#fff1d6;
+  --f-display:"IBM Plex Sans Condensed","Arial Narrow",system-ui,sans-serif;
+  --f-body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --f-mono:"IBM Plex Mono",ui-monospace,"Cascadia Mono",Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0f1216; --surface:#181c22; --ink:#e7eaee; --muted:#98a1ad; --line:#2b313a;
+  --accent:#7d9cff; --accent-ink:#0b1022; --accent-soft:#1c2643;
+  --ok:#5fd09a; --ok-soft:#14291f; --bad:#ff8a90; --bad-soft:#331a1c; --gs:#f2c060; --gs-soft:#33280f; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0f1216; --surface:#181c22; --ink:#e7eaee; --muted:#98a1ad; --line:#2b313a;
+  --accent:#7d9cff; --accent-ink:#0b1022; --accent-soft:#1c2643;
+  --ok:#5fd09a; --ok-soft:#14291f; --bad:#ff8a90; --bad-soft:#331a1c; --gs:#f2c060; --gs-soft:#33280f; color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 var(--f-body)}
+.wrap{max-width:960px;margin:0 auto;padding-block:28px 48px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:flex;flex-direction:column;gap:20px}
+header{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:8px 20px}
+h1{font:600 28px/1.1 var(--f-display);margin:0;letter-spacing:-.01em;text-wrap:balance}
+.sub{color:var(--muted);margin:4px 0 0;max-width:62ch}
+.engine{font:12px var(--f-mono);color:var(--muted)}
+.engine b{font-weight:500}
+.engine.ready b{color:var(--ok)} .engine.err b{color:var(--bad)}
+
+.drop{border:1.5px dashed var(--line);border-radius:10px;background:var(--surface);padding:22px;display:flex;flex-wrap:wrap;align-items:center;gap:14px 20px;transition:border-color .15s,background .15s}
+.drop.over{border-color:var(--accent);background:var(--accent-soft)}
+.drop .txt{flex:1 1 280px;min-width:0}
+.drop strong{font:600 17px var(--f-display);display:block}
+.drop span{color:var(--muted);font-size:14px}
+kbd{font:12px var(--f-mono);border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:0 5px;background:var(--bg)}
+.btn{font:500 14px var(--f-body);border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:7px;padding:8px 14px;cursor:pointer;white-space:nowrap}
+.btn:hover{border-color:var(--accent)}
+.btn.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.btn.sm{font-size:12.5px;padding:4px 9px}
+.btn:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+.bar{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;font-size:14px}
+.bar label{display:inline-flex;gap:6px;align-items:center;cursor:pointer}
+.bar select{font:14px var(--f-body);background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:4px 6px}
+.bar .grow{flex:1}
+
+#results{display:flex;flex-direction:column;gap:14px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:10px;display:grid;grid-template-columns:200px minmax(0,1fr);overflow:hidden}
+@media (max-width:620px){.card{grid-template-columns:minmax(0,1fr)}}
+.thumb{background:var(--bg);border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:12px;gap:8px}
+@media (max-width:620px){.thumb{border-right:0;border-bottom:1px solid var(--line)}}
+.thumb canvas{max-width:100%;max-height:220px;height:auto;image-rendering:auto;border-radius:4px}
+.fname{font:12px var(--f-mono);color:var(--muted);word-break:break-all;text-align:center}
+.body{padding:14px 16px;display:flex;flex-direction:column;gap:14px;min-width:0}
+.status{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.pill{font:500 12px var(--f-body);padding:2px 9px;border-radius:99px;background:var(--bg);color:var(--muted)}
+.pill.ok{background:var(--ok-soft);color:var(--ok)} .pill.bad{background:var(--bad-soft);color:var(--bad)}
+.pill.ex{background:var(--accent-soft);color:var(--accent)}
+.code{border-top:1px solid var(--line);padding-top:12px;display:flex;flex-direction:column;gap:10px}
+.code:first-of-type{border-top:0;padding-top:0}
+.meta{display:flex;flex-wrap:wrap;gap:6px 12px;font:12px var(--f-mono);color:var(--muted)}
+.raw{font:14px/1.6 var(--f-mono);background:var(--bg);border-radius:6px;padding:9px 11px;word-break:break-all;overflow-wrap:anywhere;user-select:all}
+.gs{display:inline-block;font:500 10px/1 var(--f-mono);color:var(--gs);background:var(--gs-soft);border:1px solid currentColor;border-radius:3px;padding:2px 3px;margin:0 2px;vertical-align:2px;user-select:none}
+.ctl{color:var(--bad)}
+table{border-collapse:collapse;width:100%;font-size:14px}
+td{padding:5px 8px 5px 0;vertical-align:top;border-bottom:1px solid var(--line)}
+tr:last-child td{border-bottom:0}
+td.ai{font:500 12.5px var(--f-mono);color:var(--accent);width:52px;white-space:nowrap}
+td.lbl{color:var(--muted);width:170px}
+td.val{font:13.5px var(--f-mono);word-break:break-all}
+.tbl{overflow-x:auto}
+.chk{font:12px var(--f-body);margin-left:6px}
+.chk.ok{color:var(--ok)} .chk.bad{color:var(--bad)}
+.actions{display:flex;flex-wrap:wrap;gap:6px}
+.verdict{display:flex;gap:10px;align-items:flex-start;border-radius:7px;padding:8px 11px;font-size:13.5px;line-height:1.45}
+.verdict b{font-weight:600;white-space:nowrap}
+.verdict.ok{background:var(--ok-soft);color:var(--ok)}
+.verdict.bad{background:var(--bad-soft);color:var(--bad)}
+.verdict span{color:var(--ink)}
+.verdict code{font:12.5px var(--f-mono)}
+.none{color:var(--muted);font-size:14px}
+.none b{color:var(--ink);font-weight:500}
+.toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:var(--bg);font-size:13.5px;padding:7px 14px;border-radius:7px;opacity:0;transition:opacity .2s;pointer-events:none}
+.toast.on{opacity:1}
+.hint{color:var(--muted);font-size:13px;max-width:70ch}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Сканер DataMatrix</h1>
+      <p class="sub">Распознаёт коды маркировки с фото и скриншотов прямо в браузере. Картинки никуда не отправляются.</p>
+    </div>
+    <div class="engine" id="engine">движок ZXing: <b>загрузка…</b></div>
+  </header>
+
+  <div class="drop" id="drop">
+    <div class="txt">
+      <strong>Перетащите изображения сюда</strong>
+      <span>или вставьте скриншот через <kbd>Ctrl</kbd>+<kbd>V</kbd>. PNG, JPG, WEBP, BMP, несколько файлов сразу.</span>
+    </div>
+    <input type="file" id="file" accept="image/*" multiple hidden>
+    <button class="btn primary" id="pick" type="button">Выбрать файлы</button>
+  </div>
+
+  <div class="bar">
+    <label><input type="checkbox" id="onlyDm" checked> Только DataMatrix</label>
+    <label><input type="checkbox" id="hard" checked> Глубокий поиск</label>
+    <label>GS при копировании
+      <select id="gsMode">
+        <option value="char">символ GS (0x1D)</option>
+        <option value="tag">&lt;GS&gt;</option>
+        <option value="esc">\u001d</option>
+        <option value="none">убрать</option>
+      </select>
+    </label>
+    <span class="grow"></span>
+    <button class="btn" id="copyAll" type="button">Скопировать все коды</button>
+    <button class="btn" id="clear" type="button">Очистить</button>
+  </div>
+
+  <div id="results"></div>
+
+  <p class="hint">Для кодов «Честного знака» скопированная строка с символом GS (0x1D) подходит для API и ТСД. Поле «КИ без криптохвоста» — это 01 + GTIN + 21 + серийный номер. Метка «GS1» ставится по самому символу (FNC1 в начале, идентификатор ]d2), а не по тексту: обычный DataMatrix с таким же текстом получит предупреждение «Не GS1». Точечные коды (каплеструйная и лазерная печать на банках и бутылках) тоже распознаются — включите «Глубокий поиск». Если код не находится, обрежьте фото поближе к коду и уберите блики.</p>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/zxing-wasm@2.2.4/dist/iife/reader/index.js"></script>
+<script>
+const WASM_B64="__WASM__";
+const SAMPLE_GS1="__SAMPLE_GS1__";
+const SAMPLE_PLAIN="__SAMPLE_PLAIN__";
+const SAMPLE_DOTS="__SAMPLE_DOTS__";
+const GS="\u001d";
+const $=s=>document.querySelector(s);
+const results=$("#results"); const all=[]; let ready=null;
+
+function b64ToBytes(b){const s=atob(b),u=new Uint8Array(s.length);for(let i=0;i<s.length;i++)u[i]=s.charCodeAt(i);return u}
+
+function init(){
+  const eng=$("#engine");
+  if(!window.ZXingWASM){eng.className="engine err";eng.innerHTML="движок ZXing: <b>не загрузился</b>";return Promise.reject(new Error("no lib"))}
+  ZXingWASM.prepareZXingModule({overrides:{wasmBinary:b64ToBytes(WASM_B64).buffer},fireImmediately:true});
+  return ZXingWASM.getZXingModule().then(()=>{eng.className="engine ready";eng.innerHTML="движок ZXing: <b>готов</b>"});
+}
+
+/* ---------- GS1 / Честный знак ---------- */
+const AI={
+ "00":{n:"SSCC",len:18},"01":{n:"GTIN",len:14},"02":{n:"GTIN вложенных",len:14},
+ "10":{n:"Партия"},"11":{n:"Дата производства",len:6,date:1},"13":{n:"Дата упаковки",len:6,date:1},
+ "15":{n:"Лучше до",len:6,date:1},"17":{n:"Годен до",len:6,date:1},
+ "21":{n:"Серийный номер"},"22":{n:"Доп. данные"},"240":{n:"Доп. идентификатор"},
+ "91":{n:"Ключ проверки",len:4},"92":{n:"Код проверки"},"93":{n:"Код проверки",len:4},
+ "8005":{n:"МРЦ, коп.",len:6},"7003":{n:"Срок, ГГММДДччмм",len:10}
+};
+function aiAt(s,i){
+  const w4=s.substr(i,4);
+  if(AI[w4])return w4;
+  if(/^3[1-6]\d\d$/.test(w4))return w4;
+  const w3=s.substr(i,3); if(AI[w3])return w3;
+  const w2=s.substr(i,2); if(AI[w2])return w2;
+  return null;
+}
+function aiInfo(ai){
+  if(AI[ai])return AI[ai];
+  if(/^3[1-6]\d\d$/.test(ai)){const d=+ai[3];const k={"310":"Масса нетто, кг","330":"Масса брутто, кг"}[ai.slice(0,3)]||"Мера";return{n:k+(d?` (${d} зн. после запятой)`:""),len:6,dec:d}}
+  return{n:"?"};
+}
+function parseGS1(text){
+  let s=text;
+  if(/^\(\d{2,4}\)/.test(s)){ // HRI вида (01)...(21)...
+    const out=[];s.replace(/\((\d{2,4})\)([^(]*)/g,(_,a,v)=>{out.push({ai:a,v})});return{fields:out,rest:""};
+  }
+  s=s.replace(/^\]d2/,"").replace(/^\u001d+/,"");
+  if(!/^(01\d{14}|00\d{18}|02\d{14})/.test(s))return null;
+  const fields=[];let i=0;
+  while(i<s.length){
+    if(s[i]===GS){i++;continue}
+    const ai=aiAt(s,i); if(!ai)break;
+    const info=aiInfo(ai); i+=ai.length; let v;
+    if(info.len){v=s.substr(i,info.len);i+=info.len}
+    else{
+      let j=s.indexOf(GS,i);
+      if(j<0&&ai==="21"){ // нет разделителя — угадываем конец серийного номера по следующему AI
+        const rest=s.slice(i);const m=[13,6,7,20,8,11,12,14,15,16,17,18,19,9,10,5,4].find(L=>/^(91.{4}(92|$)|93.{4}($|\u001d)|8005\d{6}|17\d{6}|3[1-6]\d{8}|92)/.test(rest.slice(L)));
+        j=m!=null?i+m:s.length;
+      } else if(j<0) j=s.length;
+      v=s.slice(i,j);i=j;
+    }
+    fields.push({ai,v});
+  }
+  return{fields,rest:s.slice(i)};
+}
+/* Настоящий GS1: FNC1 в первой позиции символа → идентификатор ]d2 (или ]d5 с ECI) для DataMatrix,
+   ]Q3/]Q5 для QR, ]C1 для Code128, ]e0 для DataBar, ]J1 для DotCode. Текст «похожий на GS1» этого не гарантирует. */
+const GS1_IDS=new Set(["]d2","]d5","]Q3","]Q5","]C1","]e0","]J1"]);
+function isGS1(b){return GS1_IDS.has(b.symbologyIdentifier)||b.contentType==="GS1"}
+function gtinOk(g){if(!/^\d{14}$/.test(g))return false;let sum=0;for(let k=0;k<13;k++)sum+=(+g[k])*(k%2?1:3);return(10-sum%10)%10===+g[13]}
+function fmtDate(v){if(!/^\d{6}$/.test(v))return v;const d=v.slice(4)==="00"?"··":v.slice(4);return`${d}.${v.slice(2,4)}.20${v.slice(0,2)}`}
+
+/* ---------- точечная маркировка ----------
+   Каплеструйные, лазерные и ударные принтеры печатают DataMatrix отдельными точками, которые не касаются
+   друг друга. Сливаем точки в модули: размытие + «раздувание» точек, на нескольких масштабах. */
+function toGray(d,w,h){const g=new Float32Array(w*h);for(let i=0,j=0;i<g.length;i++,j+=4)g[i]=.299*d[j]+.587*d[j+1]+.114*d[j+2];return g}
+function resizeGray(g,w,h,nw,nh){ // усреднение по площади (для уменьшения) / билинейно (для увеличения)
+  const o=new Float32Array(nw*nh),sx=w/nw,sy=h/nh;
+  if(sx>=1&&sy>=1){for(let y=0;y<nh;y++){const y0=Math.floor(y*sy),y1=Math.max(y0+1,Math.floor((y+1)*sy));for(let x=0;x<nw;x++){const x0=Math.floor(x*sx),x1=Math.max(x0+1,Math.floor((x+1)*sx));let s=0,n=0;for(let yy=y0;yy<y1&&yy<h;yy++)for(let xx=x0;xx<x1&&xx<w;xx++){s+=g[yy*w+xx];n++}o[y*nw+x]=n?s/n:0}}return o}
+  for(let y=0;y<nh;y++){const fy=Math.min(h-1,(y+.5)*sy-.5),y0=Math.max(0,Math.floor(fy)),y1=Math.min(h-1,y0+1),ty=Math.max(0,fy-y0);
+    for(let x=0;x<nw;x++){const fx=Math.min(w-1,(x+.5)*sx-.5),x0=Math.max(0,Math.floor(fx)),x1=Math.min(w-1,x0+1),tx=Math.max(0,fx-x0);
+      o[y*nw+x]=(g[y0*w+x0]*(1-tx)+g[y0*w+x1]*tx)*(1-ty)+(g[y1*w+x0]*(1-tx)+g[y1*w+x1]*tx)*ty}}return o}
+function gaussBlur(g,w,h,s){const r=Math.ceil(s*3),k=[];let sum=0;for(let i=-r;i<=r;i++){const v=Math.exp(-i*i/(2*s*s));k.push(v);sum+=v}for(let i=0;i<k.length;i++)k[i]/=sum;
+  const t=new Float32Array(w*h),o=new Float32Array(w*h);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){let a=0;for(let i=-r;i<=r;i++){const xx=Math.min(w-1,Math.max(0,x+i));a+=g[y*w+xx]*k[i+r]}t[y*w+x]=a}
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){let a=0;for(let i=-r;i<=r;i++){const yy=Math.min(h-1,Math.max(0,y+i));a+=t[yy*w+x]*k[i+r]}o[y*w+x]=a}return o}
+function morph(g,w,h,isMax){const r=2,t=new Float32Array(w*h),o=new Float32Array(w*h),f=isMax?Math.max:Math.min;
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){let a=g[y*w+x];for(let i=-r;i<=r;i++){const xx=x+i;if(xx>=0&&xx<w)a=f(a,g[y*w+xx])}t[y*w+x]=a}
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){let a=t[y*w+x];for(let i=-r;i<=r;i++){const yy=y+i;if(yy>=0&&yy<h)a=f(a,t[yy*w+x])}o[y*w+x]=a}return o}
+function autocontrastToImageData(g,w,h){const hist=new Uint32Array(256);for(const v of g)hist[Math.max(0,Math.min(255,v|0))]++;
+  const cut=g.length*.01;let lo=0,hi=255,acc=0;while(lo<255&&(acc+=hist[lo])<=cut)lo++;acc=0;while(hi>0&&(acc+=hist[hi])<=cut)hi--;
+  const sc=hi>lo?255/(hi-lo):1,d=new Uint8ClampedArray(w*h*4);
+  for(let i=0,j=0;i<g.length;i++,j+=4){const v=Math.max(0,Math.min(255,(g[i]-lo)*sc));d[j]=d[j+1]=d[j+2]=v;d[j+3]=255}
+  return new ImageData(d,w,h)}
+const DOT_RECIPES=[[2,0],[1,1],[1,-1],[3,0],[2,1],[2,-1]]; // [размытие, 1 — светлые точки (max), -1 — тёмные (min)]
+function* dotVariants(img){
+  let w=img.width,h=img.height,g=toGray(img.data,w,h),base=1;
+  const maxSide=1100;if(Math.max(w,h)>maxSide){base=maxSide/Math.max(w,h);const nw=Math.round(w*base),nh=Math.round(h*base);g=resizeGray(g,w,h,nw,nh);w=nw;h=nh}
+  const scales=[1,...[.5,.33,.25,2].filter(s=>Math.max(w,h)*s>=90&&Math.max(w,h)*s<=2200)];
+  for(const s of scales){const sw=Math.max(1,Math.round(w*s)),sh=Math.max(1,Math.round(h*s)),gs=s===1?g:resizeGray(g,w,h,sw,sh);
+    for(const [blur,m] of DOT_RECIPES){let x=gaussBlur(gs,sw,sh,blur);if(m)x=morph(x,sw,sh,m>0);yield [autocontrastToImageData(x,sw,sh),sw/img.width]}}
+}
+async function readDots(img){
+  const t0=performance.now();
+  for(const [v,k] of dotVariants(img)){
+    for(const binarizer of ["LocalAverage","GlobalHistogram"]){
+      const r=(await ZXingWASM.readBarcodes(v,{formats:["DataMatrix"],tryHarder:true,tryRotate:true,tryInvert:true,textMode:"Plain",binarizer})).filter(b=>b.isValid);
+      if(r.length){for(const b of r){const p=b.position;for(const key of Object.keys(p)){p[key]={x:p[key].x/k,y:p[key].y/k}}b._dotted=true}return r}
+    }
+    if(performance.now()-t0>6000)break;
+    await new Promise(res=>setTimeout(res,0)); // не подвешиваем страницу
+  }
+  return [];
+}
+
+/* ---------- отображение ---------- */
+const esc=t=>t.replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function showRaw(t){let h="";for(const ch of t){if(ch===GS)h+='<span class="gs" title="разделитель GS, 0x1D">GS</span>';else{const c=ch.charCodeAt(0);h+=c<32||c===127?`<span class="ctl">\\x${c.toString(16).padStart(2,"0")}</span>`:esc(ch)}}return h}
+function forCopy(t){const m=$("#gsMode").value;return m==="char"?t:t.split(GS).join(m==="tag"?"<GS>":m==="esc"?"\\u001d":"")}
+
+let toastT;function toast(m){const e=$("#toast");e.textContent=m;e.classList.add("on");clearTimeout(toastT);toastT=setTimeout(()=>e.classList.remove("on"),1600)}
+function copy(text,el){
+  const done=()=>toast("Скопировано");
+  const fallback=()=>{if(el){const r=document.createRange();r.selectNodeContents(el);const s=getSelection();s.removeAllRanges();s.addRange(r);toast("Выделено — нажмите Ctrl+C")}else toast("Не удалось скопировать")};
+  try{navigator.clipboard.writeText(text).then(done,fallback)}catch(e){fallback()}
+}
+
+function renderCode(b){
+  const box=document.createElement("div");box.className="code";
+  const p=parseGS1(b.text);
+  const gs1=isGS1(b), sid=esc(b.symbologyIdentifier||"—");
+  b._gs1=gs1; b._fake=!gs1&&!!p;
+  let verdict="";
+  if(gs1)verdict=`<div class="verdict ok"><b>✓ GS1 ${esc(b.format)}</b><span>FNC1 в начале символа, идентификатор <code>${sid}</code></span></div>`;
+  else if(p&&/^\(\d{2,4}\)/.test(b.text))verdict=`<div class="verdict bad"><b>✕ Скобки в коде</b><span>В символ записаны скобки: «${esc(b.text.slice(0,22))}…». Скобки — только подпись под кодом для человека, в сам символ они попадать не должны. Нужно: FNC1 в начале (идентификатор <code>]d2</code>), AI без скобок и разделитель GS после серийного номера. Сейчас идентификатор <code>${sid}</code> — проверьте шаблон печати и настройку принтера. Честный знак и ТСД такой код не найдут.</span></div>`;
+  else if(p)verdict=`<div class="verdict bad"><b>✕ Не GS1</b><span>Текст похож на код маркировки, но в символе нет FNC1 в начале (идентификатор <code>${sid}</code>, нужен <code>]d2</code>). Это обычный DataMatrix — Честный знак и проверка качества печати такой код не примут.</span></div>`;
+  box.innerHTML=`${verdict}<div class="meta"><span>${esc(b.format)}</span><span>${sid}</span>${b.ecLevel?`<span>EC ${esc(b.ecLevel)}</span>`:""}<span>${[...b.text].length} симв.</span></div>
+  <div class="raw">${showRaw(b.text)}</div>`;
+  if(p&&p.fields.length){
+    let rows="";
+    for(const f of p.fields){
+      const info=aiInfo(f.ai);let v=esc(f.v);
+      if(f.ai==="01"||f.ai==="02")v+=gtinOk(f.v)?'<span class="chk ok">контр. цифра верна</span>':'<span class="chk bad">контр. цифра не сходится</span>';
+      if(info.date)v+=`<span class="chk">${fmtDate(f.v)}</span>`;
+      if(info.dec!=null&&/^\d{6}$/.test(f.v))v+=`<span class="chk">= ${(+f.v/Math.pow(10,info.dec)).toString()}</span>`;
+      if(f.ai==="8005"&&/^\d{6}$/.test(f.v))v+=`<span class="chk">= ${(+f.v/100).toFixed(2)} ₽</span>`;
+      rows+=`<tr><td class="ai">(${f.ai})</td><td class="lbl">${info.n}</td><td class="val">${v}</td></tr>`;
+    }
+    if(p.rest)rows+=`<tr><td class="ai">—</td><td class="lbl">Не разобрано</td><td class="val">${showRaw(p.rest)}</td></tr>`;
+    const g=p.fields.find(f=>f.ai==="01"),sn=p.fields.find(f=>f.ai==="21");
+    if(g&&sn)rows+=`<tr><td class="ai"></td><td class="lbl">КИ без криптохвоста</td><td class="val">01${esc(g.v)}21${esc(sn.v)}</td></tr>`;
+    box.insertAdjacentHTML("beforeend",`<div class="tbl"><table>${rows}</table></div>`);
+    box._ki=g&&sn?`01${g.v}21${sn.v}`:null;
+  }
+  const act=document.createElement("div");act.className="actions";
+  act.innerHTML=`<button class="btn sm" data-a="raw" type="button">Копировать код</button>`+(box._ki?`<button class="btn sm" data-a="ki" type="button">Копировать КИ без криптохвоста</button>`:"");
+  act.addEventListener("click",e=>{const a=e.target.dataset.a;if(a==="raw")copy(forCopy(b.text),box.querySelector(".raw"));if(a==="ki")copy(box._ki)});
+  box.appendChild(act);
+  return box;
+}
+
+function drawThumb(bmp,codes){
+  const c=document.createElement("canvas");const max=480;const k=Math.min(1,max/Math.max(bmp.width,bmp.height));
+  c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);
+  const g=c.getContext("2d");g.drawImage(bmp,0,0,c.width,c.height);
+  const col=getComputedStyle(document.documentElement).getPropertyValue("--ok").trim()||"#17794a";
+  g.lineWidth=Math.max(2,c.width/120);g.strokeStyle=col;
+  codes.forEach((b,i)=>{const q=b.position;if(!q)return;g.beginPath();[q.topLeft,q.topRight,q.bottomRight,q.bottomLeft].forEach((pt,j)=>j?g.lineTo(pt.x*k,pt.y*k):g.moveTo(pt.x*k,pt.y*k));g.closePath();g.stroke();
+    if(codes.length>1){g.fillStyle=col;g.font=`600 ${Math.max(12,c.width/18)}px sans-serif`;g.fillText(String(i+1),q.topLeft.x*k+3,q.topLeft.y*k-4)}});
+  return c;
+}
+
+async function scan(blob,name,isExample){
+  const card=document.createElement("div");card.className="card";
+  card.innerHTML=`<div class="thumb"><div class="fname">${esc(name)}</div></div><div class="body"><div class="status"><span class="pill">распознаю…</span></div></div>`;
+  results.prepend(card);
+  try{
+    await ready;
+    const bmp=await createImageBitmap(blob);
+    const c=document.createElement("canvas");c.width=bmp.width;c.height=bmp.height;
+    const g=c.getContext("2d",{willReadFrequently:true});g.drawImage(bmp,0,0);
+    const img=g.getImageData(0,0,c.width,c.height);
+    const hard=$("#hard").checked;
+    const opts={formats:$("#onlyDm").checked?["DataMatrix"]:[],tryHarder:hard,tryRotate:hard,tryInvert:true,tryDownscale:true,maxNumberOfSymbols:50,textMode:"Plain"};
+    let codes=(await ZXingWASM.readBarcodes(img,opts)).filter(b=>b.isValid);
+    if(!codes.length&&hard){ // вторая попытка: другой бинаризатор и чёрно-белое изображение
+      codes=(await ZXingWASM.readBarcodes(img,{...opts,binarizer:"GlobalHistogram"})).filter(b=>b.isValid);
+    }
+    let dotted=false;
+    if(!codes.length&&hard){ // третья попытка: точечная маркировка
+      card.querySelector(".status").innerHTML='<span class="pill">ищу точечный код…</span>';
+      codes=await readDots(img);dotted=codes.length>0;
+    }
+    const th=card.querySelector(".thumb");th.prepend(drawThumb(bmp,codes));
+    const body=card.querySelector(".body");body.innerHTML="";
+    const st=document.createElement("div");st.className="status";
+    st.innerHTML=(isExample?'<span class="pill ex">пример</span>':"")+(codes.length?`<span class="pill ok">найдено: ${codes.length}</span>`:'<span class="pill bad">код не найден</span>')+(codes.filter(b=>isGS1(b)).length?`<span class="pill ok">GS1: ${codes.filter(b=>isGS1(b)).length}</span>`:"")+(codes.filter(b=>!isGS1(b)&&parseGS1(b.text)).length?`<span class="pill bad">не GS1: ${codes.filter(b=>!isGS1(b)&&parseGS1(b.text)).length}</span>`:"")+(dotted?'<span class="pill ex">точечная маркировка</span>':"")+`<span class="pill">${bmp.width}×${bmp.height}</span>`;
+    body.appendChild(st);
+    if(!codes.length)body.insertAdjacentHTML("beforeend",`<p class="none">Попробуйте <b>обрезать</b> изображение вокруг кода, убрать блики или снять ровнее. ${$("#onlyDm").checked?"Если это не DataMatrix — снимите галочку «Только DataMatrix».":""}</p>`);
+    codes.forEach(b=>{body.appendChild(renderCode(b));if(!isExample)all.push(b.text)});
+  }catch(e){
+    card.querySelector(".body").innerHTML=`<div class="status"><span class="pill bad">ошибка</span></div><p class="none">Не удалось открыть изображение: ${esc(String(e.message||e))}. Проверьте, что файл — картинка (PNG, JPG, WEBP, BMP).</p>`;
+  }
+}
+
+function handleFiles(list){[...list].filter(f=>f.type.startsWith("image/")||/\.(png|jpe?g|webp|bmp|gif|tiff?)$/i.test(f.name)).forEach(f=>scan(f,f.name||"вставлено.png"))}
+
+$("#pick").onclick=()=>$("#file").click();
+$("#file").onchange=e=>{handleFiles(e.target.files);e.target.value=""};
+const drop=$("#drop");
+["dragenter","dragover"].forEach(t=>document.addEventListener(t,e=>{e.preventDefault();drop.classList.add("over")}));
+["dragleave","drop"].forEach(t=>document.addEventListener(t,e=>{e.preventDefault();if(t==="drop"||e.target===document.documentElement)drop.classList.remove("over")}));
+document.addEventListener("drop",e=>{drop.classList.remove("over");if(e.dataTransfer?.files?.length)handleFiles(e.dataTransfer.files)});
+document.addEventListener("paste",e=>{const fs=[...(e.clipboardData?.items||[])].filter(i=>i.kind==="file").map(i=>i.getAsFile()).filter(Boolean);if(fs.length){e.preventDefault();fs.forEach((f,i)=>scan(f,`скриншот ${new Date().toLocaleTimeString("ru")}${fs.length>1?" #"+(i+1):""}`))}});
+$("#copyAll").onclick=()=>{if(!all.length){toast("Пока нечего копировать");return}copy(all.map(forCopy).join("\n"))};
+$("#clear").onclick=()=>{results.innerHTML="";all.length=0};
+
+ready=init();
+ready.then(async()=>{await scan(new Blob([b64ToBytes(SAMPLE_PLAIN)],{type:"image/png"}),"пример — обычный DataMatrix с текстом кода маркировки",true);await scan(new Blob([b64ToBytes(SAMPLE_GS1)],{type:"image/png"}),"пример — правильный GS1 DataMatrix",true);await scan(new Blob([b64ToBytes(SAMPLE_DOTS)],{type:"image/png"}),"пример — точечная маркировка",true)}).catch(()=>{
+  results.innerHTML='<p class="none">Не удалось загрузить движок распознавания. Проверьте подключение к интернету и обновите страницу.</p>'});
+</script>
