@@ -115,7 +115,7 @@ Section "${APPNAME} (обязательно)" SecMain
   File /r "${STAGE}\runtime\*.*"
   SetOutPath "$INSTDIR\app"
   File "${SRC}\dm_hotkey.py"
-  File "${ASSETS}\icon.ico"
+  File "/oname=scanner.ico" "${ASSETS}\icon.ico"   ; новое имя: со старым Windows показывает прежний значок из кэша
   File "README.txt"
   FileOpen $0 "$INSTDIR\app\installed.flag" w
   FileWrite $0 "${VERSION}"
@@ -127,8 +127,8 @@ Section "${APPNAME} (обязательно)" SecMain
   ; меню «Пуск»
   SetOutPath "$INSTDIR"
   CreateDirectory "${STARTDIR}"
-  CreateShortcut "${STARTDIR}\${APPNAME}.lnk" "$INSTDIR\${EXE}" '${LAUNCH_ARGS}' "$INSTDIR\app\icon.ico" 0 SW_SHOWNORMAL "" "Распознавание DataMatrix, штрихкодов и текста с экрана"
-  CreateShortcut "${STARTDIR}\Настройки сканера DataMatrix.lnk" "$INSTDIR\${EXE}" '${LAUNCH_ARGS} --settings' "$INSTDIR\app\icon.ico" 0
+  CreateShortcut "${STARTDIR}\${APPNAME}.lnk" "$INSTDIR\${EXE}" '${LAUNCH_ARGS}' "$INSTDIR\app\scanner.ico" 0 SW_SHOWNORMAL "" "Распознавание DataMatrix, штрихкодов и текста с экрана"
+  CreateShortcut "${STARTDIR}\Настройки сканера DataMatrix.lnk" "$INSTDIR\${EXE}" '${LAUNCH_ARGS} --settings' "$INSTDIR\app\scanner.ico" 0
   CreateShortcut "${STARTDIR}\Инструкция.lnk" "$INSTDIR\app\README.txt"
   CreateShortcut "${STARTDIR}\Удалить ${APPNAME}.lnk" "$INSTDIR\Uninstall.exe"
 
@@ -138,7 +138,7 @@ Section "${APPNAME} (обязательно)" SecMain
   WriteRegStr HKCU "Software\${APPID}" "Version" "${VERSION}"
   WriteRegStr HKCU "${UNINSTKEY}" "DisplayName" "${APPNAME}"
   WriteRegStr HKCU "${UNINSTKEY}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKCU "${UNINSTKEY}" "DisplayIcon" "$INSTDIR\app\icon.ico"
+  WriteRegStr HKCU "${UNINSTKEY}" "DisplayIcon" "$INSTDIR\app\scanner.ico"
   WriteRegStr HKCU "${UNINSTKEY}" "Publisher" "${APPNAME}"
   WriteRegStr HKCU "${UNINSTKEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINSTKEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
@@ -158,7 +158,7 @@ SectionEnd
 
 Section "Ярлык на рабочем столе" SecDesk
   SetOutPath "$INSTDIR"
-  CreateShortcut "$DESKTOP\${APPNAME}.lnk" "$INSTDIR\${EXE}" '${LAUNCH_ARGS}' "$INSTDIR\app\icon.ico" 0
+  CreateShortcut "$DESKTOP\${APPNAME}.lnk" "$INSTDIR\${EXE}" '${LAUNCH_ARGS}' "$INSTDIR\app\scanner.ico" 0
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
