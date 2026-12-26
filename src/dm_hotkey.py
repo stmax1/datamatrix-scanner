@@ -2289,20 +2289,22 @@ class HotkeyManager:
 
 
 # ---------------------- значок ----------------------
-def make_icon(size=64, rec=False):
-    ico = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    d = ImageDraw.Draw(ico)
-    s = size / 64
-    d.rounded_rectangle((2 * s, 2 * s, 62 * s, 62 * s), 10 * s, fill=(31, 79, 209))
-    pattern = ["10101010", "11001101", "10111010", "11010011", "10011110", "11101001", "10010110", "11111111"]
-    for gy, row in enumerate(pattern):
-        for gx, cell in enumerate(row):
-            if cell == "1" or gx == 0:
-                x, y = (10 + gx * 5.5) * s, (10 + gy * 5.5) * s
-                d.rectangle((x, y, x + 4.5 * s, y + 4.5 * s), fill="white")
+def make_icon(size=64, rec=False, small=None):
+    """Уголок кода DataMatrix на бирюзовом. small — упрощённый рисунок для мелких размеров (трей, заголовок окна)."""
+    if small is None: small = size <= 32
+    n = max(256, size * 4); s = n / 1024
+    box = lambda x, y, x1, y1: (x * s, y * s, x1 * s, y1 * s)
+    ramp = Image.linear_gradient("L").resize((n * 2, n * 2)).rotate(35, Image.BICUBIC).crop((n // 2, n // 2, n // 2 + n, n // 2 + n))
+    fill = Image.composite(Image.new("RGB", (n, n), "#0a7f8f"), Image.new("RGB", (n, n), "#00b894"), ramp)
+    mask = Image.new("L", (n, n)); ImageDraw.Draw(mask).rounded_rectangle(box(24, 24, 1000, 1000), 230 * s, fill=255)
+    ico = Image.new("RGBA", (n, n), (0, 0, 0, 0)); ico.paste(fill, (0, 0), mask); d = ImageDraw.Draw(ico)
+    d.rounded_rectangle(box(230, 220, 350, 804), 40 * s, fill="white")
+    d.rounded_rectangle(box(230, 684, 804, 804), 40 * s, fill="white")
+    dots, a = ([(664, 240), (440, 464), (664, 464)], 140) if small else ([(430, 230), (680, 230), (555, 380), (430, 530), (680, 530)], 124)
+    for x, y in dots: d.rounded_rectangle(box(x, y, x + a, y + a), 30 * s, fill="white")
     if rec:   # идёт запись — красная точка в углу
-        d.ellipse((34 * s, 34 * s, 63 * s, 63 * s), fill=(255, 59, 48), outline="white", width=max(1, int(3 * s)))
-    return ico
+        d.ellipse(box(544, 544, 1008, 1008), fill=(255, 59, 48), outline="white", width=max(1, int(48 * s)))
+    return ico.resize((size, size), Image.LANCZOS)
 
 
 # ---------------------- окно результатов ----------------------
@@ -2321,8 +2323,8 @@ class ResultsWindow:
         w.protocol("WM_DELETE_WINDOW", self.hide)  # крестик прячет окно, сканер остаётся в трее
         w.bind("<Escape>", lambda e: self.hide())
         try:
-            self._icon = ImageTk.PhotoImage(make_icon(32))
-            w.iconphoto(False, self._icon)
+            self._icon = [ImageTk.PhotoImage(make_icon(z)) for z in (16, 24, 32, 48, 64)]   # заголовок окна, панель задач
+            w.iconphoto(False, *self._icon)
         except Exception:
             pass
         w.bind_all("<MouseWheel>", self._wheel)
@@ -4180,7 +4182,7 @@ class ShotEditor:
         w = self.win = tk.Toplevel(app.root)
         w.title("Редактор скриншота — " + APP_TITLE)
         w.configure(bg=C["bg"])
-        try: w.iconphoto(False, app.results._icon)
+        try: w.iconphoto(False, *app.results._icon)
         except Exception: pass
         w.protocol("WM_DELETE_WINDOW", self.close)
 
@@ -6427,7 +6429,7 @@ class App:
     def _tray_refresh(self):
         if not self.tray: return
         try:
-            self.tray.icon = make_icon(64, rec=REC_STATE["on"])
+            self.tray.icon = make_icon(64, rec=REC_STATE["on"], small=True)
             self.tray.update_menu()
         except Exception:
             pass
@@ -6592,7 +6594,7 @@ def start_tray():
         pystray.Menu.SEPARATOR,
         pystray.MenuItem("Выход", lambda icon: (icon.stop(), events.put(("quit", None)))),
     )
-    icon = pystray.Icon("dm_hotkey", make_icon(64), f"{APP_TITLE} — {hotkey_label(HOTKEY_SELECT)}", menu)
+    icon = pystray.Icon("dm_hotkey", make_icon(64, small=True), f"{APP_TITLE} — {hotkey_label(HOTKEY_SELECT)}", menu)
     icon.run_detached()
     return icon
 

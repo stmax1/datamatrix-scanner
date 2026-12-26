@@ -1443,3 +1443,11 @@ def test_new_ocr_reads_and_falls_back(monkeypatch):
     monkeypatch.setattr(m, "run_paddle", lambda img: 1 / 0); assert m.run_ocr(im) == (["старый"], "ru")
     monkeypatch.setattr(m, "run_paddle", lambda img: ["новый"]); monkeypatch.setattr(m, "OCR_ENGINE", "system")
     assert m.run_ocr(im) == (["старый"], "ru")
+
+
+def test_icon():
+    """Значок рисуется во всех размерах; во время записи — красная точка в углу."""
+    for z in (16, 24, 32, 64, 256):
+        ico = m.make_icon(z); assert ico.size == (z, z) and ico.getpixel((0, 0))[3] < 8
+        red, plain = m.make_icon(z, rec=True).getpixel((z * 3 // 4, z * 3 // 4)), ico.getpixel((z * 3 // 4, z * 3 // 4))
+        assert red[0] > 200 and red[1] < 110 and red != plain
