@@ -1,0 +1,33 @@
+name: Установка одной командой
+
+# команда из README на чистой Windows: скачивает последний выпуск, ставит и запускает
+on:
+  push:
+    branches: [main]
+    paths: [install.ps1, .github/workflows/install.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        shell: [powershell, pwsh]
+    steps:
+      - name: Windows PowerShell 5.1
+        if: matrix.shell == 'powershell'
+        shell: powershell
+        run: irm https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.ps1 | iex
+      - name: PowerShell 7
+        if: matrix.shell == 'pwsh'
+        shell: pwsh
+        run: irm https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.ps1 | iex
+      - name: Сканер установлен и работает
+        shell: pwsh
+        run: |
+          Start-Sleep 15
+          if (-not (Get-Process DataMatrixScanner -ErrorAction SilentlyContinue)) { throw 'сканер не запущен' }
+          if (Get-ChildItem "$env:TEMP\DataMatrixScanner-Setup-*.exe") { throw 'установщик не убран' }
