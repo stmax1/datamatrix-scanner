@@ -2483,7 +2483,7 @@ class ResultsWindow:
         def go(d): self.shot_day = d; self.show_page("shots")
         bar = tk.Frame(p, bg=C["bg"]); bar.pack(fill="x", pady=(0, 10))
         older = self.btn(bar, "‹", lambda: go(order[at + 1]), small=True); older.pack(side="left"); older.set(enabled=at + 1 < len(order))
-        pick = self.btn(bar, (f"{day_title(day)}  ·  {days[day]}" if day else "Все даты") + "  ▾", lambda: self.day_menu(pick, days, go), small=True)
+        pick = self.btn(bar, (f"{day_title(day)}  ·  {days[day]}" if day else "Все даты") + "  ▾", lambda: DayPicker(pick, days, day, go), small=True)
         pick.pack(side="left", padx=6)
         newer = self.btn(bar, "›", lambda: go(order[at - 1]), small=True); newer.pack(side="left"); newer.set(enabled=at > 0)
         if day: self.btn(bar, "Все даты", lambda: go(None), small=True).pack(side="left", padx=(6, 0))
@@ -2508,21 +2508,6 @@ class ResultsWindow:
             self.click_or_double((c, a, b), lambda: self.shot_menu(c, path), lambda: open_file(path))
             box.after(1, lambda: cell(i + 1))              # по одному — окно не замирает
         cell(0)
-
-    def day_menu(self, widget, days, go):
-        """Список дней со скриншотами; если их много — по месяцам."""
-        top = tk.Menu(widget, tearoff=0, font=(F_UI, 10)); top.add_command(label="Все даты", command=lambda: go(None)); top.add_separator()
-        months = {}
-        for d in days:
-            m_ = top
-            if len(days) > 14:
-                k = (d.year, d.month)
-                if k not in months:
-                    months[k] = tk.Menu(top, tearoff=0, font=(F_UI, 10)); top.add_cascade(label=f"{MONTHS[d.month - 1]} {d.year}", menu=months[k])
-                m_ = months[k]
-            m_.add_command(label=f"{day_title(d)}  ·  {days[d]}", command=lambda d=d: go(d))
-        try: top.tk_popup(widget.winfo_rootx(), widget.winfo_rooty() + widget.winfo_height() + 4)
-        finally: top.grab_release()
 
     def click_or_double(self, widgets, one, two):
         """Один щелчок — one, двойной — two. Меню ждёт треть секунды: вдруг щелчок окажется двойным."""
@@ -4045,6 +4030,112 @@ class Tile(tk.Canvas):
                 self.create_image(self.W // 2, self.H // 2 + dy, image=img)
             else:
                 self.create_text(self.W // 2, self.H // 2 + dy, text=self.text, fill=fg, font=font)
+
+
+class DayPicker(tk.Toplevel):
+    """Календарик под кнопкой: месяц сеткой, подсвечены дни, за которые что-то есть. Щелчок по заголовку — выбор
+    месяца, там стрелки листают годы. days: {дата: сколько}; go(дата или None) — выбрали."""
+    CW, CH, TOP, PAD = 40, 36, 40, 10
+
+    def __init__(self, widget, days, day, go):
+        super().__init__(widget); self.withdraw(); self.overrideredirect(True); self.attributes("-topmost", True)
+        self.days, self.day, self.go, self.years = days, day, go, False
+        self.closed = False
+        d = day or max(days); self.y, self.m = d.year, d.month
+        self.lo, self.hi = min(days), max(days)
+        W, H = 7 * self.CW + 2 * self.PAD, self.TOP + 22 + 6 * self.CH + 40
+        cv = self.cv = tk.Canvas(self, width=W, height=H, bg=C["surf"], highlightthickness=1, highlightbackground=C["line"]); cv.pack()
+        self.W, self.H, self.hits = W, H, []
+        cv.bind("<Motion>", self._move); cv.bind("<ButtonRelease-1>", self._click)
+        cv.bind("<MouseWheel>", lambda e: self.step(-1 if e.delta > 0 else 1))
+        self.bind("<Button-1>", self._outside); self.bind("<Escape>", lambda e: self.close())
+        self.bind("<Left>", lambda e: self.step(-1)); self.bind("<Right>", lambda e: self.step(1))
+        self.draw()
+        top = widget.winfo_toplevel()                        # календарь не выходит за окно сканера, а значит и за экран
+        x = max(top.winfo_rootx(), min(widget.winfo_rootx(), top.winfo_rootx() + top.winfo_width() - W))
+        y = max(top.winfo_rooty(), min(widget.winfo_rooty() + widget.winfo_height() + 4, top.winfo_rooty() + top.winfo_height() - H))
+        self.geometry(f"+{x}+{y}"); self.deiconify()
+        self.focus_force(); self.bind("<FocusOut>", lambda e: self.close())
+        try: self.grab_set()                                 # щелчок мимо календаря придёт сюда же — и закроет его
+        except tk.TclError: pass
+
+    def _outside(self, e):
+        if not (0 <= e.x_root - self.winfo_rootx() <= self.W and 0 <= e.y_root - self.winfo_rooty() <= self.H): self.close()
+
+    def can(self, n):
+        """Есть ли что листать в эту сторону."""
+        if self.years: return self.lo.year <= self.y + n <= self.hi.year
+        k = self.y * 12 + self.m - 1 + n
+        return self.lo.year * 12 + self.lo.month - 1 <= k <= self.hi.year * 12 + self.hi.month - 1
+
+    def step(self, n):
+        if not self.can(n): return
+        if self.years: self.y += n
+        else: k = self.y * 12 + self.m - 1 + n; self.y, self.m = k // 12, k % 12 + 1
+        self.draw()
+
+    def close(self):
+        """Потеря фокуса приходит и во время закрытия — второй раз не закрываем."""
+        if self.closed: return
+        self.closed = True; self.grab_release(); self.destroy()
+
+    def choose(self, d): self.close(); self.go(d)
+
+    def month(self, m_): self.m, self.years = m_, False; self.draw()
+
+    def draw(self):
+        self.cv.delete("all"); self.hits = []
+        W, P, today = self.W, self.PAD, datetime.date.today()
+        title = str(self.y) if self.years else f"{MONTHS[self.m - 1]} {self.y}"
+        self.cell(P, 6, 34, 30, "‹", cmd=(lambda: self.step(-1)) if self.can(-1) else None, size=13)
+        self.cell(W - P - 34, 6, 34, 30, "›", cmd=(lambda: self.step(1)) if self.can(1) else None, size=13)
+        self.cell(P + 40, 6, W - 2 * P - 80, 30, title + ("" if self.years else "  ▾"), cmd=lambda: self.flip(), size=11, bold=True)
+        if self.years:
+            per = {}
+            for d, n in self.days.items():
+                if d.year == self.y: per[d.month] = per.get(d.month, 0) + n
+            cw, ch = (W - 2 * P) // 3, 56
+            for i in range(12):
+                n = per.get(i + 1)
+                self.cell(P + i % 3 * cw, self.TOP + 8 + i // 3 * ch, cw, ch, MONTHS[i], n, (lambda i=i: self.month(i + 1)) if n else None,
+                          on=(self.y, i + 1) == ((self.day.year, self.day.month) if self.day else None))
+        else:
+            for i, t in enumerate(("пн", "вт", "ср", "чт", "пт", "сб", "вс")):
+                self.cv.create_text(P + i * self.CW + self.CW // 2, self.TOP + 10, text=t, fill=C["muted"], font=(F_UI, 8))
+            first = datetime.date(self.y, self.m, 1); at, d = first.weekday(), first
+            while d.month == self.m:
+                n = self.days.get(d)
+                self.cell(P + at % 7 * self.CW, self.TOP + 22 + at // 7 * self.CH, self.CW, self.CH, str(d.day), n,
+                          (lambda d=d: self.choose(d)) if n else None, on=d == self.day, ring=d == today)
+                d += datetime.timedelta(1); at += 1
+        y = self.H - 36
+        self.cell(P, y, (W - 2 * P) // 2, 30, "Все даты", cmd=lambda: self.choose(None), size=9)
+        self.cell(P + (W - 2 * P) // 2, y, (W - 2 * P) // 2, 30, "Последний день", cmd=lambda: self.choose(self.hi), size=9)
+
+    def flip(self): self.years = not self.years; self.draw()
+
+    def cell(self, x, y, w, h, text, n=None, cmd=None, on=False, ring=False, size=10, bold=False):
+        """Клетка: подпись и, если есть снимки, их число мелко снизу. Без cmd — бледная и не нажимается."""
+        fill = C["accent"] if on else C["accent_soft"] if n else None
+        box = None
+        if fill or ring or cmd:
+            box = self.cv.create_image(x + 2, y + 2, anchor="nw", image=rounded_image(w - 4, h - 4, 7, fill or C["surf"], C["accent"] if ring else None))
+        ink = C["on_acc"] if on else C["ink"] if cmd else UI["icon_off"]
+        self.cv.create_text(x + w // 2, y + h // 2 - (6 if n else 0), text=text, fill=ink, font=(F_UI, size, "bold") if bold or n else (F_UI, size))
+        if n: self.cv.create_text(x + w // 2, y + h // 2 + 9, text=str(n), fill=C["on_acc"] if on else C["muted"], font=(F_UI, 7))
+        if cmd: self.hits.append((x, y, x + w, y + h, cmd, box, fill, w, h, ring))
+
+    def _at(self, e): return next((k for k in self.hits if k[0] <= e.x < k[2] and k[1] <= e.y < k[3]), None)
+
+    def _move(self, e):
+        k = self._at(e); self.cv.configure(cursor="hand2" if k else "arrow")
+        for q in self.hits:
+            f = UI["tile_hover"] if q is k and q[6] != C["accent"] else q[6] or C["surf"]
+            self.cv.itemconfigure(q[5], image=rounded_image(q[7] - 4, q[8] - 4, 7, f, C["accent"] if q[9] else None))
+
+    def _click(self, e):
+        k = self._at(e)
+        if k: k[4]()
 
 
 class ActionCard(tk.Canvas):
@@ -6659,14 +6750,16 @@ def history_lines(limit=400000):
     return [l.replace(GS, "<GS>") for l in reversed(lines) if l.strip()]
 
 def saved_shots():
-    """[(когда, путь)] всех сохранённых скриншотов, новые сверху."""
-    found = []
-    for folder, _, names in os.walk(shot_dir()):
-        for n in names:
-            if n.lower().endswith((".png", ".jpg", ".jpeg")):
-                p = os.path.join(folder, n)
-                try: found.append((datetime.datetime.fromtimestamp(os.path.getmtime(p)), p))
-                except OSError: pass
+    """[(когда, путь)] всех сохранённых скриншотов, новые сверху. scandir отдаёт даты сразу — быстро и на тысячах файлов."""
+    found, todo = [], [shot_dir()]
+    while todo:
+        try:
+            with os.scandir(todo.pop()) as it:
+                for e in it:
+                    if e.is_dir(follow_symlinks=False): todo.append(e.path)
+                    elif e.name.lower().endswith((".png", ".jpg", ".jpeg")):
+                        found.append((datetime.datetime.fromtimestamp(e.stat().st_mtime), e.path))
+        except OSError: pass
     return sorted(found, reverse=True)
 
 def day_title(d):

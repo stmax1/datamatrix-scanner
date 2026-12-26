@@ -1491,3 +1491,27 @@ def test_shots_by_day_and_double_click(monkeypatch, tmp_path):
         assert opened == ["c.png"] and menus == ["a.png"]                     # двойной — файл, без меню
     finally:
         r.destroy()
+
+
+@pytest.mark.skipif(not os.environ.get("DISPLAY") and sys.platform != "win32", reason="нужен экран")
+def test_day_picker():
+    """Архив за несколько лет: месяц → год → месяц → день; пустые дни не нажимаются, дальше архива не листается."""
+    import datetime as dt
+    D = dt.date; days = {D(2024, 3, 5): 30, D(2026, 11, 30): 2, D(2026, 12, 25): 21}; got = []
+    r = m.tk.Tk(); m.apply_theme(r)
+    try:
+        b = m.tk.Label(r, text="дата"); b.pack(); r.update()
+        def click(p, text):
+            i = next(i for i in p.cv.find_all() if p.cv.type(i) == "text" and p.cv.itemcget(i, "text") == text)
+            x, y = p.cv.coords(i); p._click(types.SimpleNamespace(x=x, y=y))
+        import types
+        p = m.DayPicker(b, days, None, got.append); assert (p.y, p.m) == (2026, 12) and not p.can(1)
+        click(p, "24"); assert got == []                                       # пустой день
+        click(p, "‹"); assert (p.y, p.m) == (2026, 11)
+        click(p, "Ноябрь 2026  ▾"); click(p, "‹"); click(p, "‹"); assert p.y == 2024 and not p.can(-1)
+        click(p, "Апрель"); assert p.years                                     # в апреле снимков нет
+        click(p, "Март"); click(p, "5"); assert got == [D(2024, 3, 5)] and not p.winfo_exists()
+        p = m.DayPicker(b, days, D(2024, 3, 5), got.append); click(p, "Последний день"); assert got[-1] == D(2026, 12, 25)
+        p = m.DayPicker(b, days, D(2024, 3, 5), got.append); click(p, "Все даты"); assert got[-1] is None
+    finally:
+        r.destroy()
