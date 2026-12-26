@@ -24,6 +24,7 @@ PANEL_POS = []                    # место панелей скриншота
 THEME = "dark"                    # оформление: "dark" — тёмное, "light" — светлое, "hacker" — чёрное с зелёным
 SHOT_SEARCH = False               # поиск по тексту на скриншотах: читать их в фоне (текст хранится рядом с настройками)
 SHOT_AUTOSAVE = False            # сохранять каждый скриншот в папку автоматически
+SHOT_SHAPE_BG = "auto"           # фон вокруг овала и контура от руки: "auto" — под картинку, "black" — чёрный, "white" — белый
 DATED_FOLDERS = True             # раскладывать скриншоты и записи по папкам: «2026-11 Ноябрь\2026-11-01»
 RUN_AS_ADMIN = False             # работать с правами администратора — горячие клавиши срабатывают и поверх окон администратора
 HOTKEY_REC = "ctrl+alt+r"        # запись экрана (выделить область); повторное нажатие — остановить
@@ -90,7 +91,7 @@ for _env, _sub in (("TCL_LIBRARY", "tcl8.6"), ("TK_LIBRARY", "tk8.6")):
 # Настройки из окна «Настройки» хранятся в settings.json и перекрывают значения выше
 SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
 SETTING_KEYS = ["HOTKEY_SELECT", "HOTKEY_SCREEN", "HOTKEY_OCR", "HOTKEY_SHOT", "HOTKEY_REC", "REC_FORMAT", "REC_FPS",
-                "REC_CURSOR", "REC_DIR", "SHOT_DIR", "SHOT_AUTOSAVE", "SHOT_SEARCH", "PANEL_POS", "THEME", "DATED_FOLDERS", "RUN_AS_ADMIN", "SCAN_FORMATS", "GS_MODE", "COPY_KI_ONLY",
+                "REC_CURSOR", "REC_DIR", "SHOT_DIR", "SHOT_AUTOSAVE", "SHOT_SEARCH", "SHOT_SHAPE_BG", "PANEL_POS", "THEME", "DATED_FOLDERS", "RUN_AS_ADMIN", "SCAN_FORMATS", "GS_MODE", "COPY_KI_ONLY",
                 "WARN_NOT_GS1", "SHOW_WINDOW", "SHOW_TOAST", "BEEP", "UPDATE_CHECK", "UPDATE_SEEN", "OCR_ENGINE", "OCR_LANG", "OCR_KEEP_LINES"]
 DEFAULTS = {k: globals()[k] for k in SETTING_KEYS}
 
@@ -3068,6 +3069,14 @@ class SettingsPage:
         self.v_autosave = self.check(sec, "Сохранять каждый скриншот в эту папку автоматически", SHOT_AUTOSAVE)
         self.v_find = self.check(sec, "Поиск по тексту на скриншотах (сканер читает их в фоне)", SHOT_SEARCH) if OCR_MODELS else None
         self.v_dated = self.check(sec, "Раскладывать скриншоты и записи по папкам: месяц → день", DATED_FOLDERS)
+        row = tk.Frame(sec, bg=C["surf"]); row.pack(fill="x", pady=(6, 0))
+        tk.Label(row, text="Фон вокруг овала и контура", bg=C["surf"], fg=C["ink"], font=(F_UI, 10), anchor="w").pack(side="left", padx=(0, 10))
+        self.shape_bg = tk.StringVar(value=SHOT_SHAPE_BG if SHOT_SHAPE_BG in dict(SHAPE_BGS) else "auto")
+        for val, txt in SHAPE_BGS:
+            tk.Radiobutton(row, text=txt, value=val, variable=self.shape_bg, bg=C["surf"], fg=C["ink"], font=(F_UI, 10),
+                           activebackground=C["surf"], selectcolor=C["surf"], highlightthickness=0, bd=0).pack(side="left", padx=(0, 10))
+        tk.Label(sec, text="Авто: тёмная картинка — чёрный, светлая — белый. При съёмке меняется кнопкой «Фон вокруг» или клавишей 4.", bg=C["surf"],
+                 fg=C["muted"], font=(F_UI, 9), anchor="w").pack(fill="x")
 
         sec = self.section(body, "Место на диске")
         row = tk.Frame(sec, bg=C["surf"]); row.pack(fill="x")
@@ -3255,6 +3264,7 @@ class SettingsPage:
                      (self.v_autosave, "SHOT_AUTOSAVE"), (self.v_dated, "DATED_FOLDERS"), (self.v_cursor, "REC_CURSOR"),
                      (self.v_win, "SHOW_WINDOW"), (self.v_toast, "SHOW_TOAST"), (self.v_beep, "BEEP"), (self.v_upd, "UPDATE_CHECK")):
             v.set(DEFAULTS[k])
+        self.shape_bg.set(DEFAULTS["SHOT_SHAPE_BG"])
         if self.v_find: self.v_find.set(DEFAULTS["SHOT_SEARCH"])
         if IS_WIN: self.v_admin.set(DEFAULTS["RUN_AS_ADMIN"])
 
@@ -3279,7 +3289,7 @@ class SettingsPage:
                   "REC_FORMAT": self.rec_fmt.get(), "REC_FPS": int(self.rec_fps.get()), "REC_CURSOR": self.v_cursor.get(),
                   "REC_DIR": "" if not rd or os.path.normcase(rd) == os.path.normcase(default_rec_dir()) else rd,
                   "SHOT_DIR": "" if not sd or os.path.normcase(sd) == os.path.normcase(default_shot_dir()) else sd,
-                  "SHOT_AUTOSAVE": self.v_autosave.get(), "DATED_FOLDERS": self.v_dated.get(), "GS_MODE": self.gs.get(),
+                  "SHOT_AUTOSAVE": self.v_autosave.get(), "SHOT_SHAPE_BG": self.shape_bg.get(), "DATED_FOLDERS": self.v_dated.get(), "GS_MODE": self.gs.get(),
                   "COPY_KI_ONLY": self.v_ki.get(), "SCAN_FORMATS": self.fmt.get(), "WARN_NOT_GS1": self.v_warn.get(),
                   "OCR_ENGINE": self.engine.get(), "OCR_LANG": lang, "OCR_KEEP_LINES": self.v_lines.get(), "SHOW_WINDOW": self.v_win.get(),
                   "SHOW_TOAST": self.v_toast.get(), "BEEP": self.v_beep.get(), "UPDATE_CHECK": self.v_upd.get()}
@@ -5585,7 +5595,7 @@ def layout_regions(sizes, mode="column", gap=REGION_GAP):
     return pos, (max(w for w, _ in sizes), max(1, y - gap))
 
 def compose_regions(images, mode="column", gap=REGION_GAP, bg=None):
-    """Склеить картинки областей в одну. Промежутки белые, а рядом с овалом или контуром — чёрные, как фон у них."""
+    """Склеить картинки областей в одну. Промежутки белые, а рядом с овалом или контуром — того же цвета, что фон у них."""
     if len(images) == 1: return images[0]
     if bg is None: bg = shape_bg(images)
     pos, size = layout_regions([im.size for im in images], mode, gap)
@@ -5605,8 +5615,30 @@ def region_mask(shape, pts, size, ss=2):
     else: dr.polygon([(x * (W * ss - 1), y * (H * ss - 1)) for x, y in pts], fill=255)
     return mask if ss == 1 else mask.resize((W, H), Image.BOX)
 
+SHAPE_BGS = (("auto", "Авто"), ("black", "Чёрный"), ("white", "Белый"))
+
+def edge_histogram(img, box, shape, pts):
+    """Яркости картинки в полосе вдоль края овала или контура, изнутри (256 чисел). Считается по уменьшенной копии."""
+    im = img.crop(box).convert("L"); k = 160 / max(im.size)
+    if k < 1: im = im.resize((max(1, round(im.width * k)), max(1, round(im.height * k))), Image.BOX)
+    mask = region_mask(shape, pts, im.size).point(lambda v: 255 if v > 127 else 0)
+    big = Image.new("L", (im.width + 12, im.height + 12), 0); big.paste(mask, (6, 6))     # поле: край рамки — тоже край фигуры
+    inner = big.filter(ImageFilter.MinFilter(9)).crop((6, 6, 6 + im.width, 6 + im.height))
+    return im.histogram(mask=ImageChops.subtract(mask, inner))
+
+def pick_shape_bg(items):
+    """Фон вокруг фигур, один на весь кадр. items — [(снимок, рамка, форма, точки), …].
+    Авто: у края тёмная картинка — чёрный, светлая — белый."""
+    if SHOT_SHAPE_BG in ("black", "white"): return SHOT_SHAPE_BG
+    hists = [edge_histogram(*it) for it in items if it[2] != "rect"]
+    hist = [sum(v) for v in zip(*hists)]; total, acc = sum(hist), 0
+    for level, n in enumerate(hist):
+        acc += n
+        if total and acc * 2 >= total: return "black" if level < 128 else "white"
+    return "white"
+
 def shaped_crop(img, box, shape="rect", pts=None, bg="black"):
-    """Кусок картинки по форме выделения; за пределами овала или контура — чёрный фон."""
+    """Кусок картинки по форме выделения; за пределами овала или контура — фон bg."""
     im = img.crop(box)
     if shape == "rect": return im
     out = Image.composite(im, Image.new("RGB", im.size, bg), region_mask(shape, pts, im.size))
@@ -6103,12 +6135,25 @@ class App:
             for r in sel["regions"]:
                 if r.ed and r.ed.panel_id:
                     r.o.cv.itemconfigure(r.ed.panel_id, state="hidden"); r.o.cv.itemconfigure(r.ed.opts_id, state="hidden")
-            if sel.get("glue"):
-                cv, bid, w_ = sel["glue"]; sel["glue"] = None
-                cv.delete(bid); w_.destroy()
+            for k in ("glue", "bgbtn"):
+                if sel.get(k):
+                    cv, bid, w_ = sel[k]; sel[k] = None
+                    cv.delete(bid); w_.destroy()
 
         def toggle_layout():
             sel["layout"] = self.multi_layout = "row" if sel["layout"] == "column" else "column"
+            show_bars()
+
+        def shaped(): return editable and any(r.shape != "rect" for r in sel["regions"])
+
+        def cycle_bg():
+            """Фон вокруг овала и контура: авто → чёрный → белый. Выбор запоминается."""
+            keys_ = [k for k, _ in SHAPE_BGS]
+            v = keys_[(keys_.index(SHOT_SHAPE_BG) + 1) % len(keys_)] if SHOT_SHAPE_BG in keys_ else "auto"
+            try: save_settings({"SHOT_SHAPE_BG": v})
+            except Exception: pass                                # не записалось в файл — до выхода всё равно действует
+            dlg = getattr(self, "settings_dlg", None)
+            if dlg: dlg.base["shape_bg"] = v; dlg.shape_bg.set(v)   # открытые «Настройки» не вернут прежнее
             show_bars()
 
         def show_bars():
@@ -6133,6 +6178,12 @@ class App:
                             tip=f"Областей: {len(sel['regions'])} — склеиваются в один кадр.\nЩёлкните, чтобы склеить "
                                 + ("в ряд" if col else "столбиком"))
                 sel["glue"] = (cv, cv.create_window(0, 0, window=glue, anchor="ne"), glue)
+            bgbtn = None
+            if shaped():                                         # фон вокруг фигуры — там же, под панелью
+                name = dict(SHAPE_BGS).get(SHOT_SHAPE_BG, "Авто")
+                bgbtn = Tile(cv, cycle_bg, text=f"◐  Фон вокруг: {name.lower()}", height=34, style="outline", bg=C["surf"],
+                             tip="Фон вокруг овала и контура.\nАвто: тёмная картинка — чёрный, светлая — белый.\nЩёлкните, чтобы сменить   4")
+                sel["bgbtn"] = (cv, cv.create_window(0, 0, window=bgbtn, anchor="ne"), bgbtn)
             one = bool(a.ed) and pw + bw <= W - 8                # одна строка; на узком экране — две
             if a.ed:
                 if not a.ed.panel_id: a.ed.place_panel(0, 0, "nw")
@@ -6152,7 +6203,8 @@ class App:
                     cv.itemconfigure(a.ed.panel_id, state="normal"); cv.tag_raise(a.ed.panel_id)
                     cv.coords(a.ed.opts_id, right - full, low); a.ed._show_opts(a.ed.opts_on)
                 cv.coords(sel["bar"][1], right, top if one or not a.ed else top + ph + 6)
-                if glue: cv.coords(sel["glue"][1], right, low)
+                if bgbtn: cv.coords(sel["bgbtn"][1], right, low); cv.tag_raise(sel["bgbtn"][1])
+                if glue: cv.coords(sel["glue"][1], right - (bgbtn.W + 6 if bgbtn else 0), low)
                 return right, top
 
             def remember(pos):
@@ -6212,6 +6264,7 @@ class App:
             if a:
                 if key == "free": return
                 a.shape, a.pts = key, None; a.draw()
+                if sel["bar"]: show_bars()                       # кнопка фона — только у овала и контура
             sel["shape"] = key
             if sel["start_bar"]: show_start()
 
@@ -6490,6 +6543,7 @@ class App:
                 if e.keysym == "Tab": hide_start(); return "break"
                 if editable and e.keysym in ("1", "2", "3") and not sel["mode"]: set_shape(SHAPES[int(e.keysym) - 1][0]); return
                 if not sel["regions"]: return
+                if e.keysym == "4" and not sel["mode"] and shaped(): cycle_bg(); return
                 a = sel["active"]
                 if a and a.ed and a.ed.key(e): return
                 if keys: keys(e, act)
@@ -6575,13 +6629,13 @@ class App:
                 fmt = REC_FORMAT if REC_FORMAT in ("mp4", "gif") else "mp4"
                 self.root.after(250, lambda: self.rec_start(boxes[0] if len(boxes) == 1 else boxes, fmt, layout))
                 return
-            raws = [shaped_crop(p["o"].img, p["box"], p["shape"], p["pts"]) for p in parts]
+            # распознаванию нужен белый фон: коду — светлое поле вокруг
+            bg = "white" if action in ("code", "text") else pick_shape_bg([(p["o"].img, p["box"], p["shape"], p["pts"]) for p in parts])
+            raws = [shaped_crop(p["o"].img, p["box"], p["shape"], p["pts"], bg) for p in parts]
             # пометки — на каждой области отдельно, затем области склеиваются в один кадр
             crop = compose_regions([render_marks(im, p["marks"]) if p["marks"] else im for im, p in zip(raws, parts)],
                                    layout, bg=shape_bg(raws))
             raw = compose_regions(raws, layout)
-            if action in ("code", "text"):   # распознаванию нужен белый фон: коду — светлое поле вокруг
-                raw = compose_regions([shaped_crop(p["o"].img, p["box"], p["shape"], p["pts"], "white") for p in parts], layout)
             pos = layout_regions([im.size for im in raws], layout)[0]
             marks = [mk for p, (px, py) in zip(parts, pos) for mk in shift_marks(p["marks"], px, py)]
             o, (l, t, r, b) = parts[0]["o"], parts[0]["box"]
