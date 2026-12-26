@@ -65,7 +65,7 @@ import zxingcpp
 
 GS = "\x1d"
 HERE = os.path.dirname(os.path.abspath(__file__))
-APP_VERSION = "1.14.0"
+APP_VERSION = "1.14.1"
 RUNTIME = 1                      # набор библиотек установщика; сменился — обновление только новым установщиком
 REPO = "stmax1/datamatrix-scanner"
 
@@ -2140,11 +2140,10 @@ class ResultsWindow:
         tk.Label(head, image=self._logo, bg=C["side"]).pack(side="left", padx=(4, 8))
         tk.Label(head, text="Сканер", bg=C["side"], fg=C["ink"], font=(F_UI, 14, "bold")).pack(side="left")
         self.navs = {}
-        for key, icon, label in (("results", "ocr", "Результаты"), ("journal", "journal", "Журнал"), ("shots", "image", "Скриншоты")):
+        for key, icon, label in (("results", "ocr", "Результаты"), ("journal", "journal", "Журнал"), ("shots", "image", "Скриншоты"),
+                                 ("settings", "gear", "Настройки")):
             b = Tile(side, lambda k=key: self.show_page(k), icon=icon, text=label, width=170, height=38, style="nav", font_size=10)
             b.pack(pady=2); self.navs[key] = b
-        Tile(side, lambda: events.put(("settings", None)), icon="gear", text="Настройки", width=170, height=38, style="nav",
-             font_size=10).pack(pady=2)
         ver = tk.Label(side, text=f"Версия {APP_VERSION}  ▾", bg=C["side"], fg=C["muted"], font=(F_UI, 8), cursor="hand2")
         ver.pack(side="bottom", anchor="w", padx=8)
         ver.bind("<Button-1>", lambda e: popup(ver, [("Проверить обновления", "", lambda: self.app.check_updates(manual=True)),
@@ -2199,9 +2198,13 @@ class ResultsWindow:
     def rebuild(self):
         """Собрать окно заново (сменилась тема); карточки остаются."""
         if getattr(self, "_flash_job", None): self.win.after_cancel(self._flash_job); self._flash_job = None
+        dlg, self.app.settings_dlg = self.app.settings_dlg, None
+        typed = dlg.state() if dlg and dlg.dirty() else None
+        if dlg: dlg.leave()
         for ch in self.win.winfo_children(): ch.destroy()
         self.cards = []
         self.build()
+        if typed: self.open_page("settings"); self.app.settings_dlg.restore(typed)
         for rec in reversed(self.records): self._draw(rec)
         self.cv.yview_moveto(0)
 
@@ -2210,11 +2213,21 @@ class ResultsWindow:
         for k, b in self.navs.items(): b.set(selected=k == key)
         for k, fr in self.pages.items():
             if k != key: fr.pack_forget()
-        self.scroller = self.feed_box if key == "results" else None
-        if key != "results":
-            for ch in self.pages[key].winfo_children(): ch.destroy()
-            (self.fill_journal if key == "journal" else self.fill_shots)(self.pages[key])
+        dlg = self.app.settings_dlg
+        if dlg and key != "settings": dlg.leave()
+        self.open_page(key)
         self.pages[key].pack(fill="both", expand=True)
+
+    def open_page(self, key):
+        """Наполнить страницу. Настройки с несохранёнными изменениями остаются как были."""
+        dlg = self.app.settings_dlg
+        self.scroller = self.feed_box if key == "results" else None
+        if key == "results": return
+        if not (key == "settings" and dlg and dlg.dirty()):
+            for ch in self.pages[key].winfo_children(): ch.destroy()
+            if key == "settings": self.app.settings_dlg = SettingsPage(self.app, self.pages[key])
+            else: (self.fill_journal if key == "journal" else self.fill_shots)(self.pages[key])
+        if key == "settings": self.scroller = self.app.settings_dlg.scroller
 
     def _page_head(self, p, title, *buttons):
         top = tk.Frame(p, bg=C["bg"]); top.pack(fill="x", pady=(0, 12))
@@ -2324,6 +2337,7 @@ class ResultsWindow:
         w.after(300, lambda: w.attributes("-topmost", False))
 
     def hide(self):
+        if self.app.settings_dlg: self.app.settings_dlg.leave()
         self.win.withdraw()
 
     def clear(self):
@@ -2638,10 +2652,10 @@ class ResultsWindow:
 
 
 # ---------------------- окно настроек ----------------------
-class SettingsDialog:
-    """Горячие клавиши и остальные параметры. Сохраняется в settings.json, применяется сразу."""
+class SettingsPage:
+    """Страница «Настройки» главного окна. Сохраняется в settings.json, применяется сразу."""
 
-    def __init__(self, app):
+    def __init__(self, app, parent):
         self.app = app
         self.keys = {"HOTKEY_SELECT": HOTKEY_SELECT, "HOTKEY_SCREEN": HOTKEY_SCREEN, "HOTKEY_OCR": HOTKEY_OCR,
                      "HOTKEY_SHOT": HOTKEY_SHOT, "HOTKEY_REC": HOTKEY_REC}
@@ -2649,15 +2663,8 @@ class SettingsDialog:
         self.held = set()
         # горячие клавиши работают и при открытых настройках; снимаются только на время ввода нового сочетания
 
-        w = self.win = tk.Toplevel(app.root)
-        w.title(f"Настройки — {APP_TITLE} {APP_VERSION}")
-        w.configure(bg=C["bg"])
-        w.resizable(False, False)
-        w.protocol("WM_DELETE_WINDOW", self.cancel)
-        try: w.iconphoto(False, app.results._icon)
-        except Exception: pass
-
-        outer = tk.Frame(w, bg=C["bg"], padx=20, pady=16); outer.pack(fill="both")
+        w = self.win = app.results.win
+        outer = tk.Frame(parent, bg=C["bg"]); outer.pack(fill="both", expand=True)
         head = tk.Frame(outer, bg=C["bg"]); head.pack(fill="x")
         tk.Label(head, text="Настройки", bg=C["bg"], fg=C["ink"], font=(F_UI, 15, "bold")).pack(side="left")
         self.theme = tk.StringVar(value=CUR["theme"])
@@ -2665,9 +2672,11 @@ class SettingsDialog:
             tk.Radiobutton(head, text=th["title"], value=name, variable=self.theme, bg=C["bg"], fg=C["ink"], font=(F_UI, 10),
                            activebackground=C["bg"], selectcolor=C["surf"], highlightthickness=0, bd=0).pack(side="right", padx=(8, 0))
         tk.Label(head, text="Тема:", bg=C["bg"], fg=C["muted"], font=(F_UI, 10)).pack(side="right")
-        cols = tk.Frame(outer, bg=C["bg"]); cols.pack(fill="both")
-        body = tk.Frame(cols, bg=C["bg"]); body.pack(side="left", fill="both", anchor="n")
-        right = tk.Frame(cols, bg=C["bg"]); right.pack(side="left", fill="both", anchor="n", padx=(16, 0))
+        bar = tk.Frame(outer, bg=C["bg"]); bar.pack(side="bottom", fill="x", pady=(8, 0))
+        self.status = tk.Label(outer, text="", bg=C["bg"], fg=C["bad"], font=(F_UI, 9), wraplength=820, justify="left", anchor="w")
+        self.status.pack(side="bottom", fill="x", pady=(6, 0))
+        self.scroller = Scroller(outer); self.scroller.pack(fill="both", expand=True)
+        body = right = tk.Frame(self.scroller.inner, bg=C["bg"], padx=2); body.pack(fill="both", expand=True, padx=(0, 10))
 
         # --- горячие клавиши ---
         sec = self.section(body, "Горячие клавиши",
@@ -2784,19 +2793,32 @@ class SettingsDialog:
                                 + ("Сейчас: с правами администратора." if is_admin() else "Сейчас: обычные права.")),
                      bg=C["surf"], fg=C["muted"], font=(F_UI, 9), justify="left", anchor="w").pack(fill="x", padx=(22, 0))
 
-        self.status = tk.Label(outer, text="", bg=C["bg"], fg=C["bad"], font=(F_UI, 9), wraplength=860, justify="left", anchor="w")
-        self.status.pack(fill="x", pady=(10, 0))
-
-        bar = tk.Frame(outer, bg=C["bg"]); bar.pack(fill="x", pady=(8, 0))
         app.results.btn(bar, "Сохранить", self.save, primary=True).pack(side="right")
-        app.results.btn(bar, "Отмена", self.cancel).pack(side="right", padx=(0, 6))
+        self.b_undo = app.results.btn(bar, "Отменить изменения", self.cancel)
+        self.unsaved = tk.Label(bar, text="Изменения не сохранены", bg=C["bg"], fg=C["gs"], font=(F_UI, 9))
         app.results.btn(bar, "Сбросить всё", self.reset).pack(side="left")
+        self.base = self.state()
+        for v in self.vars().values(): v.trace_add("write", lambda *_: self.mark())
 
-        w.update_idletasks()
-        sw, sh = w.winfo_screenwidth(), w.winfo_screenheight()
-        w.geometry(f"+{(sw - w.winfo_width()) // 2}+{max(20, (sh - w.winfo_height()) // 2)}")
-        w.bind("<Return>", lambda e: self.capturing or self.save())
-        title_theme(w); w.deiconify(); w.lift(); w.focus_force()
+    def vars(self):
+        return {k: v for k, v in vars(self).items() if isinstance(v, tk.Variable)}
+
+    def state(self):
+        """Что сейчас введено на странице — чтобы заметить и не потерять несохранённое."""
+        return {**self.keys, **{k: v.get() for k, v in self.vars().items()}}
+
+    def restore(self, state):
+        for k, v in state.items():
+            if k in self.keys: self.set_key(k, v)
+            elif k != "theme": getattr(self, k).set(v)       # тему только что переключили кружком — её не трогаем
+
+    def dirty(self): return self.state() != self.base
+
+    def mark(self):
+        """Показать или убрать «Изменения не сохранены»."""
+        if self.dirty():
+            self.b_undo.pack(side="right", padx=(0, 6)); self.unsaved.pack(side="right", padx=(0, 12))
+        else: self.b_undo.pack_forget(); self.unsaved.pack_forget()
 
     def section(self, parent, title, hint=None):
         tk.Label(parent, text=title.upper(), bg=C["bg"], fg=C["muted"], font=(F_UI, 8, "bold")).pack(anchor="w", pady=(14, 4))
@@ -2864,7 +2886,7 @@ class SettingsDialog:
         self.keys[key] = spec
         if self.capturing != key:
             self.fields[key].configure(text=hotkey_label(spec))
-        self.status.configure(text="")
+        self.status.configure(text=""); self.mark()
 
     # --- кнопки ---
     def reset(self):
@@ -2913,16 +2935,19 @@ class SettingsDialog:
         except Exception as ex:
             globals().update(values)
             self.app.toast(f"Настройки применены, но не сохранены в файл: {ex}", kind="warn", secs=6)
-        self.close()
+        self.base = self.state(); self.status.configure(text=""); self.mark()
         self.app.settings_changed()
         if IS_WIN and values["RUN_AS_ADMIN"] != admin_was:
             self.app.root.after(100, lambda: self.app.admin_mode_changed(values["RUN_AS_ADMIN"]))
 
+    def leave(self):
+        """Ушли со страницы или спрятали окно посреди ввода сочетания."""
+        if self.capturing: self.stop_capture(self.capturing)
+
     def cancel(self):
-        self.close()
-        failed = self.app.hotkeys.apply_current()
-        if failed:
-            self.app.toast("Сочетание занято другой программой: " + ", ".join(hotkey_label(s) for s in failed), kind="bad", secs=8)
+        self.leave(); self.app.settings_dlg = None
+        self.app.results.show_page("settings")
+
 
     def close(self):
         self.app.settings_dlg = None
@@ -5277,9 +5302,7 @@ class App:
         self.root.after(50, self.poll)
 
     def open_settings(self):
-        if self.settings_dlg:
-            self.settings_dlg.win.lift(); self.settings_dlg.win.focus_force(); return
-        self.settings_dlg = SettingsDialog(self)
+        self.results.show(); self.results.show_page("settings"); self.results.win.focus_force()
 
     def admin_mode_changed(self, on):
         """Включили/выключили «поверх окон администратора» в настройках."""
@@ -5294,6 +5317,7 @@ class App:
                 events.put(("quit", None))  # новый экземпляр с правами администратора дождётся закрытия этого
                 return
             save_settings({"RUN_AS_ADMIN": False})
+            if self.settings_dlg: self.settings_dlg.v_admin.set(False); self.settings_dlg.base["v_admin"] = False; self.settings_dlg.mark()
             self.toast("Режим не включён: нет согласия на права администратора", kind="warn", secs=6)
         else:
             ok = admin_task_remove()
@@ -5302,7 +5326,7 @@ class App:
             if not ok: msg = "Не удалось удалить задание Планировщика «" + TASK_NAME + "»"
             self.toast(msg, kind="ok" if ok else "warn", secs=6)
 
-    update_info, updating = None, False
+    update_info, updating, settings_dlg = None, False, None
 
     def check_updates(self, manual=False):
         """Спросить GitHub в фоне. Сам по себе — молча; по просьбе — с ответом."""

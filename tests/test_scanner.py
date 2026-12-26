@@ -1270,7 +1270,7 @@ def test_themes_keep_cards(monkeypatch, tmp_path):
             assert m.CUR["theme"] == name and res.win.cget("bg") == m.THEMES[name]["C"]["bg"]
             assert len(res.cards) == 2 and len(res.all_codes) == n               # разбор не потерялся
             assert m.json.load(open(m.SETTINGS_FILE, encoding="utf-8"))["THEME"] == name
-            dlg = m.SettingsDialog(app); r.update(); assert dlg.theme.get() == name; dlg.close()
+            res.show_page("settings"); r.update(); assert app.settings_dlg.theme.get() == name; res.show_page("results")
         for name, th in m.THEMES.items(): assert set(th["C"]) == set(m.C) and set(th["UI"]) == set(m.UI)
     finally:
         m.THEME = "dark"; m.apply_theme(); r.destroy()
@@ -1382,3 +1382,31 @@ def test_update_button(monkeypatch, tmp_path):
         app.install_update(); r.after(400, r.quit); r.mainloop(); assert started == [b"new"]
     finally:
         r.destroy()
+
+
+@pytest.mark.skipif(not os.environ.get("DISPLAY") and sys.platform != "win32", reason="нужен экран")
+def test_settings_page(monkeypatch, tmp_path):
+    monkeypatch.setattr(m, "SETTINGS_FILE", str(tmp_path / "s.json"))
+    for k in ("THEME", "BEEP", "HOTKEY_REC"): monkeypatch.setattr(m, k, m.DEFAULTS[k])
+    app = m.App(); r = app.root; res = app.results
+    try:
+        monkeypatch.setattr(app.hotkeys, "apply", lambda keys: []); monkeypatch.setattr(app.hotkeys, "apply_current", lambda: [])
+        paused = []; monkeypatch.setattr(app.hotkeys, "pause", lambda: paused.append(1))
+        wins = lambda: [w for w in r.winfo_children() if isinstance(w, m.tk.Toplevel)]
+        n = len(wins()); app.open_settings(); r.update(); dlg = app.settings_dlg
+        assert len(wins()) == n and res.page == "settings" and res.navs["settings"].selected   # отдельного окна нет
+        assert not dlg.dirty() and not dlg.unsaved.winfo_ismapped()
+        dlg.v_beep.set(False); dlg.set_key("HOTKEY_REC", "ctrl+f9"); r.update(); assert dlg.unsaved.winfo_ismapped()
+        dlg.start_capture("HOTKEY_SHOT"); res.show_page("journal"); assert paused and dlg.capturing is None
+        res.show_page("settings"); assert app.settings_dlg is dlg and dlg.v_beep.get() is False   # введённое не пропало
+        app.set_theme("light"); r.update(); dlg = app.settings_dlg
+        assert dlg.keys["HOTKEY_REC"] == "ctrl+f9" and not dlg.v_beep.get() and dlg.theme.get() == "light" and dlg.dirty()
+        assert m.BEEP is True
+        dlg.save(); r.update()
+        assert m.BEEP is False and m.HOTKEY_REC == "ctrl+f9" and m.THEME == "light" and not app.settings_dlg.dirty()
+        app.settings_dlg.v_beep.set(True); app.settings_dlg.cancel(); assert app.settings_dlg.v_beep.get() is False
+        app.settings_dlg.theme.set("hacker"); app.settings_dlg.save(); r.update()
+        assert m.CUR["theme"] == "hacker" and res.page == "settings" and not app.settings_dlg.dirty()
+    finally:
+        for k in ("THEME", "BEEP", "HOTKEY_REC"): setattr(m, k, m.DEFAULTS[k])
+        m.apply_theme(); r.destroy()
