@@ -1515,3 +1515,27 @@ def test_day_picker():
         p = m.DayPicker(b, days, D(2024, 3, 5), got.append); click(p, "Все даты"); assert got[-1] is None
     finally:
         r.destroy()
+
+
+@pytest.mark.skipif(not os.environ.get("DISPLAY") and sys.platform != "win32", reason="нужен экран")
+def test_journal_by_day(monkeypatch, tmp_path):
+    """Журнал по дням; поиск не теряется при смене дня; большой журнал читается целиком, показывается тысяча строк."""
+    import datetime as dt
+    monkeypatch.setattr(m, "DATA_DIR", str(tmp_path)); D = dt.date
+    app = m.App(); r = app.root
+    try:
+        res = app.results; page = res.pages["journal"]
+        def text(): return next(w for w in page.winfo_children() if isinstance(w, m.tk.Text)).get("1.0", "end-1c").split("\n")
+        def ent(): return next(w for w in page.winfo_children() if isinstance(w, m.tk.Entry))
+        res.show_page("journal"); assert text() == [""]                        # журнала ещё нет
+        (tmp_path / m.HISTORY_FILE).write_text("правка руками\n" + "".join(f"2024-03-05 10:00:00\tGS1\told{i}\n" for i in range(12000))
+                                               + "2026-12-25 09:00:00\tGS1\tnew1\n2026-12-25 09:01:00\t-\tnew2\n", encoding="utf-8")
+        app.log(["010460\x1d93"], [True])                                      # запись сегодняшнего кода
+        res.show_page("journal"); assert len(text()) == 1000 and text()[0].endswith("010460<GS>93")
+        res.log_day = D(2026, 12, 25); res.show_page("journal"); assert [l.split("\t")[2] for l in text()] == ["new2", "new1"]
+        ent().insert(0, "old7"); r.update(); assert text() == [""]
+        res.log_day = D(2024, 3, 5); res.show_page("journal"); assert ent().get() == "old7" and len(text()) == 1000
+        ent().insert("end", "77"); r.update(); assert len(text()) == 11 and text()[-1] == "2024-03-05 10:00:00\tGS1\told777"
+        ent().delete(0, "end"); res.log_day = D(1999, 1, 1); res.show_page("journal"); assert res.log_day is None
+    finally:
+        r.destroy()

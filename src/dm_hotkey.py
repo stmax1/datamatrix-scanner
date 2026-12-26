@@ -2316,7 +2316,8 @@ class ResultsWindow:
 
     def __init__(self, app):
         self.app = app
-        self.shot_day = None                                 # какой день открыт на странице «Скриншоты»
+        self.shot_day = self.log_day = None                  # какой день открыт на страницах «Скриншоты» и «Журнал»
+        self.log_find = ""                                   # что ищут в журнале — не теряется при смене дня
         self.all_codes, self.cards, self.records = [], [], []   # records — чтобы собрать карточки заново в другой теме
         w = self.win = tk.Toplevel(app.root)
         w.title(APP_TITLE)
@@ -2446,8 +2447,18 @@ class ResultsWindow:
     def fill_journal(self, p):
         """Журнал распознанных кодов: новые сверху, поиск по любому куску."""
         self._page_head(p, "Журнал", ("Открыть файлом", open_history), ("Обновить", lambda: self.show_page("journal")))
-        lines = history_lines()
-        find = tk.StringVar()
+        lines = history_lines(); days, by_day = {}, {}
+        for l in lines:
+            k = l[:10]
+            if k not in by_day:
+                try: by_day[k] = datetime.date.fromisoformat(k)
+                except ValueError: by_day[k] = None          # строку правили руками — видна в «Все даты»
+            if by_day[k]: days[by_day[k]] = days.get(by_day[k], 0) + 1
+        day = self.log_day = self.log_day if self.log_day in days else None
+        def go(d): self.log_day = d; self.show_page("journal")
+        if days: self.date_bar(p, dict(sorted(days.items(), reverse=True)), day, go)
+        if day: lines = [l for l in lines if by_day[l[:10]] == day]
+        find = tk.StringVar(value=self.log_find)
         ent = tk.Entry(p, textvariable=find, font=(F_UI, 11), relief="flat", bg=C["raw"], fg=C["ink"], highlightthickness=1,
                        highlightbackground=C["line"], highlightcolor=C["accent"])
         entry_clipboard(ent)
@@ -2457,11 +2468,24 @@ class ResultsWindow:
                       highlightthickness=1, highlightbackground=C["line"])
         txt.pack(fill="both", expand=True); self.make_copyable(txt)
         def fill(*_):
-            q = find.get().strip().lower()
-            rows = [l for l in lines if q in l.lower()]
+            self.log_find = find.get(); q = self.log_find.strip().lower()
+            rows = [l for l in lines if q in l.lower()]; total = len(rows); rows = rows[:1000]     # больше — окно задумается
             txt.configure(state="normal"); txt.delete("1.0", "end"); txt.insert("1.0", "\n".join(rows)); txt.configure(state="disabled")
-            note.configure(text="Поиск по журналу. " + (f"Показано записей: {len(rows)}" if lines else "Журнал пока пуст."))
+            note.configure(text=("Поиск за этот день. " if day else "Поиск по всему журналу. ") + (
+                f"Найдено записей: {total}" + (", показаны последние 1000" if total > 1000 else "")) if lines
+                else "Журнал пока пуст: сюда попадают распознанные коды. Скриншоты и текст не пишутся.")
         find.trace_add("write", fill); fill()
+
+    def date_bar(self, p, days, day, go, hint=""):
+        """Стрелки по дням, кнопка с календарём и «Все даты». days: {дата: сколько}, новые первыми; day — открытый или None."""
+        order = list(days); at = order.index(day) if day else -1
+        bar = tk.Frame(p, bg=C["bg"]); bar.pack(fill="x", pady=(0, 10))
+        older = self.btn(bar, "‹", lambda: go(order[at + 1]), small=True); older.pack(side="left"); older.set(enabled=at + 1 < len(order))
+        pick = self.btn(bar, (f"{day_title(day)}  ·  {days[day]}" if day else "Все даты") + "  ▾", lambda: DayPicker(pick, days, day, go), small=True)
+        pick.pack(side="left", padx=6)
+        newer = self.btn(bar, "›", lambda: go(order[at - 1]), small=True); newer.pack(side="left"); newer.set(enabled=at > 0)
+        if day: self.btn(bar, "Все даты", lambda: go(None), small=True).pack(side="left", padx=(6, 0))
+        if hint: tk.Label(bar, text=hint, bg=C["bg"], fg=C["muted"], font=(F_UI, 9)).pack(side="right")
 
     def fill_shots(self, p):
         """Последние сохранённые скриншоты плиткой."""
@@ -2478,16 +2502,9 @@ class ResultsWindow:
             return
         days = {}                                            # день → сколько снимков; новые дни первыми
         for when, _ in shots: days[when.date()] = days.get(when.date(), 0) + 1
-        order = list(days); day = self.shot_day = self.shot_day if self.shot_day in days else None
-        at = order.index(day) if day else -1
+        day = self.shot_day = self.shot_day if self.shot_day in days else None
         def go(d): self.shot_day = d; self.show_page("shots")
-        bar = tk.Frame(p, bg=C["bg"]); bar.pack(fill="x", pady=(0, 10))
-        older = self.btn(bar, "‹", lambda: go(order[at + 1]), small=True); older.pack(side="left"); older.set(enabled=at + 1 < len(order))
-        pick = self.btn(bar, (f"{day_title(day)}  ·  {days[day]}" if day else "Все даты") + "  ▾", lambda: DayPicker(pick, days, day, go), small=True)
-        pick.pack(side="left", padx=6)
-        newer = self.btn(bar, "›", lambda: go(order[at - 1]), small=True); newer.pack(side="left"); newer.set(enabled=at > 0)
-        if day: self.btn(bar, "Все даты", lambda: go(None), small=True).pack(side="left", padx=(6, 0))
-        tk.Label(bar, text="Двойной щелчок — открыть файл, один — меню", bg=C["bg"], fg=C["muted"], font=(F_UI, 9)).pack(side="right")
+        self.date_bar(p, days, day, go, "Двойной щелчок — открыть файл, один — меню")
         files = [f for when, f in shots if not day or when.date() == day]
         if not day: files = files[:30]                       # без выбора дня — только последние
         self.scroller = box = Scroller(p); box.pack(fill="both", expand=True)
@@ -6738,8 +6755,8 @@ def start_tray():
     icon.run_detached()
     return icon
 
-def history_lines(limit=400000):
-    """Последние записи журнала, новые сверху."""
+def history_lines(limit=50_000_000):
+    """Записи журнала, новые сверху (предел — около полумиллиона кодов)."""
     try:
         with open(os.path.join(DATA_DIR, HISTORY_FILE), "rb") as fh:
             fh.seek(0, 2); n = fh.tell(); fh.seek(max(0, n - limit)); data = fh.read().decode("utf-8", "replace")
