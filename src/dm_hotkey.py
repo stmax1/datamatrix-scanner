@@ -65,7 +65,7 @@ import zxingcpp
 
 GS = "\x1d"
 HERE = os.path.dirname(os.path.abspath(__file__))
-APP_VERSION = "1.14.1"
+APP_VERSION = "1.14.2"
 RUNTIME = 1                      # набор библиотек установщика; сменился — обновление только новым установщиком
 REPO = "stmax1/datamatrix-scanner"
 
@@ -414,6 +414,7 @@ def check_update_file(data, ver=None):
     try:
         text = data.decode("utf-8"); compile(text, UPDATE_FILE, "exec")
     except Exception: raise UpdateError("файл повреждён")
+    if text.split()[-1:] != ["main()"]: raise UpdateError("файл неполный")   # обрезанный по границе строки тоже компилируется
     v = re.search(r'^APP_VERSION = "([\d.]+)"', text, re.M); rt = re.search(r"^RUNTIME = (\d+)", text, re.M)
     if not v or not rt or "def update_watch(" not in text: raise UpdateError("это не файл сканера")
     if ver and v.group(1) != ver: raise UpdateError("версия в файле не та, что в выпуске")
@@ -2667,11 +2668,6 @@ class SettingsPage:
         outer = tk.Frame(parent, bg=C["bg"]); outer.pack(fill="both", expand=True)
         head = tk.Frame(outer, bg=C["bg"]); head.pack(fill="x")
         tk.Label(head, text="Настройки", bg=C["bg"], fg=C["ink"], font=(F_UI, 15, "bold")).pack(side="left")
-        self.theme = tk.StringVar(value=CUR["theme"])
-        for name, th in reversed(THEMES.items()):
-            tk.Radiobutton(head, text=th["title"], value=name, variable=self.theme, bg=C["bg"], fg=C["ink"], font=(F_UI, 10),
-                           activebackground=C["bg"], selectcolor=C["surf"], highlightthickness=0, bd=0).pack(side="right", padx=(8, 0))
-        tk.Label(head, text="Тема:", bg=C["bg"], fg=C["muted"], font=(F_UI, 10)).pack(side="right")
         bar = tk.Frame(outer, bg=C["bg"]); bar.pack(side="bottom", fill="x", pady=(8, 0))
         self.status = tk.Label(outer, text="", bg=C["bg"], fg=C["bad"], font=(F_UI, 9), wraplength=820, justify="left", anchor="w")
         self.status.pack(side="bottom", fill="x", pady=(6, 0))
@@ -2685,7 +2681,7 @@ class SettingsPage:
         for key, title in (("HOTKEY_SELECT", "Выделить код"), ("HOTKEY_SCREEN", "Весь экран"), ("HOTKEY_OCR", "Распознать текст"),
                            ("HOTKEY_SHOT", "Скриншот"), ("HOTKEY_REC", "Запись экрана")):
             row = tk.Frame(sec, bg=C["surf"]); row.pack(fill="x", pady=3)
-            tk.Label(row, text=title, bg=C["surf"], fg=C["ink"], font=(F_UI, 10), width=16, anchor="w").pack(side="left")
+            tk.Label(row, text=title, bg=C["surf"], fg=C["ink"], font=(F_UI, 10), width=18, anchor="w").pack(side="left")
             f = tk.Label(row, text=hotkey_label(self.keys[key]), bg=C["raw"], fg=C["ink"], font=(F_MONO, 11, "bold"),
                          width=22, anchor="w", padx=10, pady=5, cursor="hand2",
                          highlightthickness=2, highlightbackground=C["line"], highlightcolor=C["accent"], takefocus=1)
@@ -2810,7 +2806,7 @@ class SettingsPage:
     def restore(self, state):
         for k, v in state.items():
             if k in self.keys: self.set_key(k, v)
-            elif k != "theme": getattr(self, k).set(v)       # тему только что переключили кружком — её не трогаем
+            else: getattr(self, k).set(v)
 
     def dirty(self): return self.state() != self.base
 
@@ -2891,7 +2887,7 @@ class SettingsPage:
     # --- кнопки ---
     def reset(self):
         for k in self.fields: self.set_key(k, DEFAULTS[k])
-        self.gs.set(DEFAULTS["GS_MODE"]); self.theme.set(DEFAULTS["THEME"])
+        self.gs.set(DEFAULTS["GS_MODE"])
         self.fmt.set(DEFAULTS["SCAN_FORMATS"])
         self.lang_var.set(self.lang_names[0])
         self.shot_dir.set(default_shot_dir())
@@ -2926,8 +2922,7 @@ class SettingsPage:
                   "SHOT_AUTOSAVE": self.v_autosave.get(), "DATED_FOLDERS": self.v_dated.get(), "GS_MODE": self.gs.get(),
                   "COPY_KI_ONLY": self.v_ki.get(), "SCAN_FORMATS": self.fmt.get(), "WARN_NOT_GS1": self.v_warn.get(),
                   "OCR_LANG": lang, "OCR_KEEP_LINES": self.v_lines.get(), "SHOW_WINDOW": self.v_win.get(),
-                  "SHOW_TOAST": self.v_toast.get(), "BEEP": self.v_beep.get(), "UPDATE_CHECK": self.v_upd.get(),
-                  "THEME": self.theme.get()}
+                  "SHOW_TOAST": self.v_toast.get(), "BEEP": self.v_beep.get(), "UPDATE_CHECK": self.v_upd.get()}
         admin_was = RUN_AS_ADMIN
         if IS_WIN: values["RUN_AS_ADMIN"] = self.v_admin.get()
         try:

@@ -1270,7 +1270,7 @@ def test_themes_keep_cards(monkeypatch, tmp_path):
             assert m.CUR["theme"] == name and res.win.cget("bg") == m.THEMES[name]["C"]["bg"]
             assert len(res.cards) == 2 and len(res.all_codes) == n               # разбор не потерялся
             assert m.json.load(open(m.SETTINGS_FILE, encoding="utf-8"))["THEME"] == name
-            res.show_page("settings"); r.update(); assert app.settings_dlg.theme.get() == name; res.show_page("results")
+            res.show_page("settings"); r.update(); assert not app.settings_dlg.dirty(); res.show_page("results")
         for name, th in m.THEMES.items(): assert set(th["C"]) == set(m.C) and set(th["UI"]) == set(m.UI)
     finally:
         m.THEME = "dark"; m.apply_theme(); r.destroy()
@@ -1340,7 +1340,7 @@ def test_find_and_download_update(monkeypatch):
 def test_check_update_file():
     data = _release(m)[0]; assert m.check_update_file(data) == "9.0.0"
     rt = f"RUNTIME = {m.RUNTIME}".encode()
-    for bad in (b"", b"print(1)", data[:len(data) // 2], data.replace(b"\n" + rt, b"\nRUNTIME = 99")):
+    for bad in (b"", b"print(1)", data[:len(data) // 2], data[:data.index(b"def update_watch(")] + b"def update_watch(): pass\n", data.replace(b"\n" + rt, b"\nRUNTIME = 99")):
         with pytest.raises(m.UpdateError): m.check_update_file(bad)
     with pytest.raises(m.UpdateError): m.check_update_file(data, "9.0.1")
 
@@ -1400,12 +1400,12 @@ def test_settings_page(monkeypatch, tmp_path):
         dlg.start_capture("HOTKEY_SHOT"); res.show_page("journal"); assert paused and dlg.capturing is None
         res.show_page("settings"); assert app.settings_dlg is dlg and dlg.v_beep.get() is False   # введённое не пропало
         app.set_theme("light"); r.update(); dlg = app.settings_dlg
-        assert dlg.keys["HOTKEY_REC"] == "ctrl+f9" and not dlg.v_beep.get() and dlg.theme.get() == "light" and dlg.dirty()
+        assert dlg.keys["HOTKEY_REC"] == "ctrl+f9" and not dlg.v_beep.get() and m.CUR["theme"] == "light" and dlg.dirty()
         assert m.BEEP is True
         dlg.save(); r.update()
         assert m.BEEP is False and m.HOTKEY_REC == "ctrl+f9" and m.THEME == "light" and not app.settings_dlg.dirty()
         app.settings_dlg.v_beep.set(True); app.settings_dlg.cancel(); assert app.settings_dlg.v_beep.get() is False
-        app.settings_dlg.theme.set("hacker"); app.settings_dlg.save(); r.update()
+        app.set_theme("hacker"); r.update()
         assert m.CUR["theme"] == "hacker" and res.page == "settings" and not app.settings_dlg.dirty()
     finally:
         for k in ("THEME", "BEEP", "HOTKEY_REC"): setattr(m, k, m.DEFAULTS[k])
