@@ -22,6 +22,7 @@ HOTKEY_SHOT = "f1"               # скриншот области: копиро
 SHOT_DIR = ""                    # папка скриншотов ("" — «Изображения\Скриншоты сканера»)
 PANEL_POS = []                    # место панелей скриншота: [правый край, верх] в долях экрана; [] — сверху по центру
 THEME = "dark"                    # оформление: "dark" — тёмное, "light" — светлое, "hacker" — чёрное с зелёным
+SHOT_SEARCH = False               # поиск по тексту на скриншотах: читать их в фоне (текст хранится рядом с настройками)
 SHOT_AUTOSAVE = False            # сохранять каждый скриншот в папку автоматически
 DATED_FOLDERS = True             # раскладывать скриншоты и записи по папкам: «2026-11 Ноябрь\2026-11-01»
 RUN_AS_ADMIN = False             # работать с правами администратора — горячие клавиши срабатывают и поверх окон администратора
@@ -66,7 +67,7 @@ import zxingcpp
 
 GS = "\x1d"
 HERE = os.path.dirname(os.path.abspath(__file__))
-APP_VERSION = "1.15.1"
+APP_VERSION = "1.16.0"
 RUNTIME = 2                      # набор библиотек установщика; сменился — обновление только новым установщиком
 REPO = "stmax1/datamatrix-scanner"
 
@@ -89,7 +90,7 @@ for _env, _sub in (("TCL_LIBRARY", "tcl8.6"), ("TK_LIBRARY", "tk8.6")):
 # Настройки из окна «Настройки» хранятся в settings.json и перекрывают значения выше
 SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
 SETTING_KEYS = ["HOTKEY_SELECT", "HOTKEY_SCREEN", "HOTKEY_OCR", "HOTKEY_SHOT", "HOTKEY_REC", "REC_FORMAT", "REC_FPS",
-                "REC_CURSOR", "REC_DIR", "SHOT_DIR", "SHOT_AUTOSAVE", "PANEL_POS", "THEME", "DATED_FOLDERS", "RUN_AS_ADMIN", "SCAN_FORMATS", "GS_MODE", "COPY_KI_ONLY",
+                "REC_CURSOR", "REC_DIR", "SHOT_DIR", "SHOT_AUTOSAVE", "SHOT_SEARCH", "PANEL_POS", "THEME", "DATED_FOLDERS", "RUN_AS_ADMIN", "SCAN_FORMATS", "GS_MODE", "COPY_KI_ONLY",
                 "WARN_NOT_GS1", "SHOW_WINDOW", "SHOW_TOAST", "BEEP", "UPDATE_CHECK", "UPDATE_SEEN", "OCR_ENGINE", "OCR_LANG", "OCR_KEEP_LINES"]
 DEFAULTS = {k: globals()[k] for k in SETTING_KEYS}
 
@@ -1430,11 +1431,11 @@ def ocr_row_text(row):
 
 class PaddleOcr:
     """Поиск строк (det) и чтение (rec) моделями PP-OCRv5. Работает на процессоре, без интернета."""
-    def __init__(self, folder, fast=True):
+    def __init__(self, folder, fast=True, threads=2):
         os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")   # иначе numpy сразу берёт полгигабайта под потоки
         import numpy, onnxruntime as ort
         global np; np = numpy
-        so = ort.SessionOptions(); so.log_severity_level = 3; so.intra_op_num_threads = 2   # остальное — потоками в lines()
+        so = ort.SessionOptions(); so.log_severity_level = 3; so.intra_op_num_threads = threads   # остальное — потоками в lines()
         so.enable_cpu_mem_arena = so.enable_mem_pattern = fast   # быстрее на треть, но на снимке всего экрана — лишние 700 МБ
         so.add_session_config_entry("session.intra_op.allow_spinning", "0")                  # не жечь процессор в ожидании
         f = lambda n: ort.InferenceSession(os.path.join(folder, n), so, providers=["CPUExecutionProvider"])
@@ -1516,16 +1517,16 @@ class PaddleOcr:
             k[a:b + 1] = v[1 if d > 0 else 0][1]
         return k
 
-    def lines(self, im, pad=16):
+    def lines(self, im, pad=16, workers=4, limit=2600):
         """[[(y0, y1, x0, x1, текст, уверенность), …], …] — строки сверху вниз, куски слева направо."""
         from concurrent.futures import ThreadPoolExecutor
         im = im.convert("RGB")
         q = Image.new("RGB", (im.width + 2 * pad, im.height + 2 * pad), im.getpixel((0, 0))); q.paste(im, (pad, pad))
-        scale = max(0.4, min(1.5 if max(q.size) < 900 else 1.0, 2600 / max(q.size)))
+        scale = max(0.4, min(1.5 if max(q.size) < 900 else 1.0, limit / max(q.size)))
         bs, ang = self.boxes(q, scale)
         if 0.7 < abs(ang) < 20:                              # фото под углом: выравниваем и ищем строки заново
             q = q.rotate(ang, Image.BICUBIC, expand=True, fillcolor=q.getpixel((0, 0))); bs, _ = self.boxes(q, scale)
-        with ThreadPoolExecutor(4) as ex: got = list(ex.map(lambda b: self.read(q, b), bs))
+        with ThreadPoolExecutor(workers) as ex: got = list(ex.map(lambda b: self.read(q, b), bs))
         res = [(b[1] - pad, b[3] - pad, b[0] - pad, b[2] - pad, ocr_tidy(t.strip()), c)
                for b, (t, c) in zip(bs, got) if t.strip() and c > 0.5]
         return ocr_rows(res)
@@ -1726,6 +1727,7 @@ def save_shot(img, folder=None):
     while os.path.exists(path):
         path, n = f"{base} ({n}).png", n + 1
     img.save(path, "PNG")
+    SHOT_INDEX.kick()
     return path
 
 def copy_image(img):
@@ -2317,7 +2319,7 @@ class ResultsWindow:
     def __init__(self, app):
         self.app = app
         self.shot_day = self.log_day = None                  # какой день открыт на страницах «Скриншоты» и «Журнал»
-        self.log_find = ""                                   # что ищут в журнале — не теряется при смене дня
+        self.shot_find = self.log_find = ""                                   # что ищут в журнале — не теряется при смене дня
         self.all_codes, self.cards, self.records = [], [], []   # records — чтобы собрать карточки заново в другой теме
         w = self.win = tk.Toplevel(app.root)
         w.title(APP_TITLE)
@@ -2446,7 +2448,17 @@ class ResultsWindow:
 
     def fill_journal(self, p):
         """Журнал распознанных кодов: новые сверху, поиск по любому куску."""
-        self._page_head(p, "Журнал", ("Открыть файлом", open_history), ("Обновить", lambda: self.show_page("journal")))
+        shown = {"rows": []}
+        def excel():
+            from tkinter import filedialog
+            if not shown["rows"]: self.flash("Выгружать нечего"); return
+            path = filedialog.asksaveasfilename(parent=self.win, title="Журнал в Excel", defaultextension=".xlsx", filetypes=[("Книга Excel", "*.xlsx")],
+                                                initialfile=f"Коды {self.log_day or datetime.date.today()}.xlsx")
+            if not path: return
+            try: journal_xlsx(path, shown["rows"])
+            except OSError as ex: self.flash(f"Не сохранено: {ex.strerror or ex}"); return      # например, книга открыта в Excel
+            self.flash(f"Сохранено записей: {len(shown['rows'])}"); reveal_file(path)
+        self._page_head(p, "Журнал", ("Открыть файлом", open_history), ("В Excel", excel), ("Обновить", lambda: self.show_page("journal")))
         lines = history_lines(); days, by_day = {}, {}
         for l in lines:
             k = l[:10]
@@ -2469,7 +2481,7 @@ class ResultsWindow:
         txt.pack(fill="both", expand=True); self.make_copyable(txt)
         def fill(*_):
             self.log_find = find.get(); q = self.log_find.strip().lower()
-            rows = [l for l in lines if q in l.lower()]; total = len(rows); rows = rows[:1000]     # больше — окно задумается
+            rows = shown["rows"] = [l for l in lines if q in l.lower()]; total = len(rows); rows = rows[:1000]     # больше — окно задумается
             txt.configure(state="normal"); txt.delete("1.0", "end"); txt.insert("1.0", "\n".join(rows)); txt.configure(state="disabled")
             note.configure(text=("Поиск за этот день. " if day else "Поиск по всему журналу. ") + (
                 f"Найдено записей: {total}" + (", показаны последние 1000" if total > 1000 else "")) if lines
@@ -2505,26 +2517,60 @@ class ResultsWindow:
         day = self.shot_day = self.shot_day if self.shot_day in days else None
         def go(d): self.shot_day = d; self.show_page("shots")
         self.date_bar(p, days, day, go, "Двойной щелчок — открыть файл, один — меню")
-        files = [f for when, f in shots if not day or when.date() == day]
-        if not day: files = files[:30]                       # без выбора дня — только последние
+        mine = [f for when, f in shots if not day or when.date() == day]
+        find = note = None
+        if OCR_MODELS and SHOT_SEARCH:
+            row = tk.Frame(p, bg=C["bg"]); row.pack(fill="x", pady=(0, 10))
+            find = tk.StringVar(value=self.shot_find)
+            ent = tk.Entry(row, textvariable=find, font=(F_UI, 11), relief="flat", bg=C["raw"], fg=C["ink"], highlightthickness=1,
+                           highlightbackground=C["line"], highlightcolor=C["accent"])
+            entry_clipboard(ent); ent.pack(side="left", fill="x", expand=True, ipady=5)
+            note = tk.Label(row, bg=C["bg"], fg=C["muted"], font=(F_UI, 9), width=34, anchor="e"); note.pack(side="right")
+        elif OCR_MODELS:
+            row = tk.Frame(p, bg=C["accent_soft"], padx=12, pady=8); row.pack(fill="x", pady=(0, 10))
+            tk.Label(row, text="Поиск по тексту на снимках: прочитаю их в фоне, на этом компьютере.", bg=C["accent_soft"],
+                     fg=C["ink"], font=(F_UI, 9)).pack(side="left")
+            self.btn(row, "Включить поиск", lambda: (save_settings({"SHOT_SEARCH": True}), SHOT_INDEX.kick(), self.show_page("shots")),
+                     small=True).pack(side="right")
         self.scroller = box = Scroller(p); box.pack(fill="both", expand=True)
         for i in range(3): box.inner.columnconfigure(i, weight=1, uniform="s")
-        def cell(i):
-            if i >= len(files) or not box.winfo_exists(): return
+        st = {"run": 0, "files": None, "job": None}
+        def look():
+            """Показать найденное; вызывается при вводе и пока снимки ещё читаются."""
+            if not box.winfo_exists(): return
+            st["job"] = None; q = find.get().strip() if find else ""; self.shot_find = q; hits = 0
+            if q:
+                ok = SHOT_INDEX.search(q); files = [f for f in mine if f in ok]; hits = len(files); files = files[:60]
+            else: files = mine if day else mine[:30]         # без выбора дня — только последние
+            if note:
+                left = SHOT_INDEX.left
+                note.configure(text="  ·  ".join(([f"найдено: {hits}" + (", показаны 60" if hits > 60 else "")] if q else [])
+                                                 + ([f"читаю снимки, осталось {left}"] if left else [] if q else ["слова со снимка"])))
+                if left or SHOT_INDEX.thread: st["job"] = box.after(1500, look)
+            if files == st["files"]: return
+            st["files"] = files; st["run"] += 1
+            for ch in box.inner.winfo_children(): ch.destroy()
+            box.cv.yview_moveto(0); cell(0, st["run"], files)
+        def typed(*_):
+            if st["job"]: box.after_cancel(st["job"])
+            st["job"] = box.after(250, look)
+        def cell(i, run, files):
+            if not box.winfo_exists() or run != st["run"] or i >= len(files): return
             path = files[i]
             try:
                 with Image.open(path) as im: th = im.convert("RGB")
                 size = th.size; th.thumbnail((250, 150))
             except Exception:
-                box.after(1, lambda: cell(i + 1)); return
+                box.after(1, lambda: cell(i + 1, run, files)); return
             c = tk.Frame(box.inner, bg=C["surf"], highlightthickness=1, highlightbackground=C["line"], cursor="hand2", padx=8, pady=8)
             c.grid(row=i // 3, column=i % 3, sticky="nsew", padx=(0, 10), pady=(0, 10))
             ph = ImageTk.PhotoImage(th); a = tk.Label(c, image=ph, bg=C["surf"], height=150); a.image = ph; a.pack(fill="x")
             when = datetime.datetime.fromtimestamp(os.path.getmtime(path))
             b = tk.Label(c, text=f"{when:%d.%m.%Y %H:%M}  ·  {size[0]}×{size[1]}", bg=C["surf"], fg=C["muted"], font=(F_UI, 8)); b.pack(pady=(6, 0))
             self.click_or_double((c, a, b), lambda: self.shot_menu(c, path), lambda: open_file(path))
-            box.after(1, lambda: cell(i + 1))              # по одному — окно не замирает
-        cell(0)
+            box.after(1, lambda: cell(i + 1, run, files))  # по одному — окно не замирает
+        if find: find.trace_add("write", typed); SHOT_INDEX.kick()
+        look()
 
     def click_or_double(self, widgets, one, two):
         """Один щелчок — one, двойной — two. Меню ждёт треть секунды: вдруг щелчок окажется двойным."""
@@ -2606,7 +2652,7 @@ class ResultsWindow:
         self.copy("\n".join(for_clipboard(t) for t in self.all_codes), f"Скопировано кодов: {len(self.all_codes)}")
 
     # --- карточка ---
-    def add(self, img, codes, scale, source, dotted=False):
+    def add(self, img, codes, scale, source, dotted=False, seen=None):
         # картинка с обводкой найденных кодов
         th = img.convert("RGB").copy()
         off = (0, 0)
@@ -2629,7 +2675,7 @@ class ResultsWindow:
         th.thumbnail((170, 200))
         self.all_codes.extend(b.text for b in codes)
         self._remember({"kind": "codes", "th": th, "size": img.size, "at": datetime.datetime.now(), "source": source, "codes": codes,
-                        "dotted": dotted})
+                        "dotted": dotted, "seen": seen or []})
 
     def _remember(self, rec):
         self.records.insert(0, rec); del self.records[MAX_CARDS:]
@@ -2648,9 +2694,9 @@ class ResultsWindow:
         body = tk.Frame(card, bg=C["surf"], padx=14, pady=12)
         body.pack(side="left", fill="both", expand=True)
         if rec["kind"] == "text": self._text_body(body, rec["lines"], rec["lang"], rec["err"])
-        else: self._codes_body(body, rec["codes"], rec["dotted"])
+        else: self._codes_body(body, rec["codes"], rec["dotted"], rec["seen"])
 
-    def _codes_body(self, body, codes, dotted):
+    def _codes_body(self, body, codes, dotted, seen=()):
         st = tk.Frame(body, bg=C["surf"]); st.pack(fill="x")
         if codes:
             self.pill(st, f"найдено: {len(codes)}", "ok")
@@ -2667,6 +2713,12 @@ class ResultsWindow:
                           + ("Сейчас читается только DataMatrix — для штрихкодов и QR включите «Все коды» в настройках." if SCAN_FORMATS == "dm" else "")
                      ).pack(fill="x", pady=(8, 0))
 
+        old = [(b, x) for b, x in zip(codes, seen) if x]
+        if old:
+            self.pill(st, f"уже был: {len(old)}" if len(codes) > 1 else "уже был", "gs")
+            for b, (n, at) in old[:5]:
+                tk.Label(body, text=(f"…{b.text[-24:]}  " if len(codes) > 1 else "") + f"Этот код уже сканировали: последний раз {at[8:10]}.{at[5:7]}.{at[:4]} в {at[11:16]}, всего раз: {n}",
+                         bg=C["surf"], fg=C["gs"], font=(F_UI, 10), anchor="w", justify="left", wraplength=560).pack(fill="x", pady=(8, 0))
         for n, b in enumerate(codes):
             self.code_block(body, b, first=(n == 0))
 
@@ -2792,7 +2844,7 @@ class ResultsWindow:
 
     def pill(self, parent, text, kind):
         fg, bg = {"ok": (C["ok"], C["ok_soft"]), "bad": (C["bad"], C["bad_soft"]),
-                  "acc": (C["accent"], C["accent_soft"])}.get(kind, (C["muted"], C["bg"]))
+                  "acc": (C["accent"], C["accent_soft"]), "gs": (C["gs"], C["gs_soft"])}.get(kind, (C["muted"], C["bg"]))
         tk.Label(parent, text=text, bg=bg, fg=fg, font=(F_UI, 9, "bold"), padx=8, pady=1).pack(side="left", padx=(0, 6))
 
     def code_block(self, body, b, first):
@@ -3005,6 +3057,7 @@ class SettingsPage:
         tk.Button(row, text="Выбрать…", command=pick, bg=C["surf"], fg=C["ink"], relief="flat", bd=0, cursor="hand2",
                   font=(F_UI, 9), activebackground=C["accent_soft"]).pack(side="left", padx=(6, 0))
         self.v_autosave = self.check(sec, "Сохранять каждый скриншот в эту папку автоматически", SHOT_AUTOSAVE)
+        self.v_find = self.check(sec, "Поиск по тексту на скриншотах (сканер читает их в фоне)", SHOT_SEARCH) if OCR_MODELS else None
         self.v_dated = self.check(sec, "Раскладывать скриншоты и записи по папкам: месяц → день", DATED_FOLDERS)
 
         sec = self.section(right, "Запись экрана")
@@ -3155,6 +3208,7 @@ class SettingsPage:
                      (self.v_autosave, "SHOT_AUTOSAVE"), (self.v_dated, "DATED_FOLDERS"), (self.v_cursor, "REC_CURSOR"),
                      (self.v_win, "SHOW_WINDOW"), (self.v_toast, "SHOW_TOAST"), (self.v_beep, "BEEP"), (self.v_upd, "UPDATE_CHECK")):
             v.set(DEFAULTS[k])
+        if self.v_find: self.v_find.set(DEFAULTS["SHOT_SEARCH"])
         if IS_WIN: self.v_admin.set(DEFAULTS["RUN_AS_ADMIN"])
 
     def save(self):
@@ -3182,6 +3236,7 @@ class SettingsPage:
                   "COPY_KI_ONLY": self.v_ki.get(), "SCAN_FORMATS": self.fmt.get(), "WARN_NOT_GS1": self.v_warn.get(),
                   "OCR_ENGINE": self.engine.get(), "OCR_LANG": lang, "OCR_KEEP_LINES": self.v_lines.get(), "SHOW_WINDOW": self.v_win.get(),
                   "SHOW_TOAST": self.v_toast.get(), "BEEP": self.v_beep.get(), "UPDATE_CHECK": self.v_upd.get()}
+        if self.v_find: values["SHOT_SEARCH"] = self.v_find.get()
         admin_was = RUN_AS_ADMIN
         if IS_WIN: values["RUN_AS_ADMIN"] = self.v_admin.get()
         try:
@@ -3189,6 +3244,7 @@ class SettingsPage:
         except Exception as ex:
             globals().update(values)
             self.app.toast(f"Настройки применены, но не сохранены в файл: {ex}", kind="warn", secs=6)
+        SHOT_INDEX.kick() if SHOT_SEARCH else SHOT_INDEX.clear()     # выключили — прочитанный текст убираем
         self.base = self.state(); self.status.configure(text=""); self.mark()
         self.app.settings_changed()
         if IS_WIN and values["RUN_AS_ADMIN"] != admin_was:
@@ -5659,6 +5715,8 @@ class App:
         self.hotkeys = HotkeyManager()
         self.tray = None
         self.settings_dlg = None
+        SHOT_INDEX.busy = lambda: self.busy or getattr(self, "_ocr_running", False) or REC_STATE["on"]
+        self.root.after(20000, SHOT_INDEX.kick)              # новые снимки, которые не успели прочитать
         self.root.after(50, self.poll)
 
     def open_settings(self):
@@ -6598,7 +6656,7 @@ class App:
         except Exception: pass
         def work():
             try:
-                res = decode(img); err = None
+                res = decode(img); err = None; seen_codes()  # журнал читаем здесь, чтобы окно не ждало
             except Exception as ex:
                 res, err = ([], 1, False), ex
             events.put(("code_done", (img, source, res, err)))
@@ -6611,9 +6669,10 @@ class App:
         if err:
             self.toast(f"Ошибка распознавания: {err}", kind="bad"); return
         codes, scale, dotted = res
+        seen = [seen_before(b.text) for b in codes]          # до записи в журнал
 
         if SHOW_WINDOW:
-            self.results.add(img, codes, scale, source, dotted)
+            self.results.add(img, codes, scale, source, dotted, seen)
             self.results.show()
 
         if not codes:
@@ -6647,6 +6706,8 @@ class App:
                 if not f:
                     t = texts[0].replace(GS, "␝")
                     lines.append(t if len(t) <= 60 else t[:57] + "…")
+            old = [x for x in seen if x]
+            if old: lines.append("Уже был: " + (f"{len(old)} из {n}" if n > 1 else f"{old[0][1][:16]}, раз: {old[0][0]}"))
             self.toast("\n".join(lines), kind="warn" if warn else "ok")
 
     def ocr(self, img, source):
@@ -6696,11 +6757,13 @@ class App:
     def log(self, texts, gs1=None):
         if not HISTORY_FILE: return
         try:
+            seen = seen_codes()
             with open(os.path.join(DATA_DIR, HISTORY_FILE), "a", encoding="utf-8") as fh:
                 ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                 for i, t in enumerate(texts):
                     mark = "GS1" if gs1 and gs1[i] else ("НЕ_GS1" if fields_dict(t) else "-")
-                    fh.write(f"{ts}\t{mark}\t{t.replace(GS, '<GS>')}\n")
+                    t = t.replace(GS, "<GS>"); fh.write(f"{ts}\t{mark}\t{t}\n")
+                    seen[t] = (seen.get(t, (0,))[0] + 1, ts)
         except Exception:
             pass
 
@@ -6778,6 +6841,126 @@ def saved_shots():
                         found.append((datetime.datetime.fromtimestamp(e.stat().st_mtime), e.path))
         except OSError: pass
     return sorted(found, reverse=True)
+
+class ShotIndex:
+    """Текст на скриншотах — для поиска. Читает их по одному в фоне одним потоком с низким приоритетом и ждёт,
+    пока человек распознаёт сам или пишет видео. Текст лежит в shots_text.db рядом с настройками."""
+    LOOK = str.maketrans("ёасеорхуктнвм01i|5", "eaceopxykthbmolll" + "s")   # похожие буквы и цифры — одно и то же
+
+    def __init__(self): self.left, self.again, self.thread, self.lock, self.busy = 0, False, None, threading.Lock(), lambda: False
+
+    @staticmethod
+    def file(): return os.path.join(DATA_DIR, "shots_text.db")
+
+    @classmethod
+    def key(cls, s): return " ".join(s.lower().translate(cls.LOOK).split())
+
+    def db(self):
+        import sqlite3
+        con = sqlite3.connect(self.file(), timeout=10)
+        con.execute("create table if not exists shots(path text primary key, at real, text text)"); return con
+
+    def search(self, query):
+        """Пути снимков, где есть все слова запроса."""
+        words = [w for w in self.key(query).split()]
+        if not words or not os.path.exists(self.file()): return set()
+        con = self.db()
+        try: return {p for p, in con.execute("select path from shots where " + " and ".join(["instr(text, ?) > 0"] * len(words)), words)}
+        finally: con.close()
+
+    def kick(self):
+        """Прочитать новые снимки (если поиск включён); уже идёт — проверит папку ещё раз в конце."""
+        if not SHOT_SEARCH or not OCR_MODELS: return
+        with self.lock:
+            self.again = True
+            if self.thread: return
+            self.thread = threading.Thread(target=self.work, daemon=True); self.thread.start()
+
+    def clear(self):
+        with self.lock:
+            if not self.thread and os.path.exists(self.file()): os.remove(self.file())    # идёт чтение — уберёт сам поток
+
+    def work(self):
+        if IS_WIN: ctypes.windll.kernel32.SetThreadPriority(ctypes.c_void_p(-2), -2)
+        eng = None
+        while True:
+            with self.lock:
+                if not self.again or not SHOT_SEARCH:
+                    self.left, self.thread = 0, None; break
+                self.again = False
+            try:
+                con = self.db()
+                try:
+                    have = dict(con.execute("select path, at from shots"))
+                    todo = [(round(w.timestamp(), 2), p) for w, p in saved_shots() if have.get(p) != round(w.timestamp(), 2)]
+                    self.left = len(todo)
+                    for at, p in todo:
+                        while self.busy() and SHOT_SEARCH: time.sleep(0.5)
+                        if not SHOT_SEARCH: break
+                        try:
+                            with Image.open(p) as im: im = im.convert("RGB")
+                            eng = eng or PaddleOcr(OCR_MODELS, fast=False, threads=1)
+                            text = self.key("\n".join(ocr_row_text(x) for x in eng.lines(im, workers=1, limit=1600)))
+                        except (OSError, ValueError): text = ""                # битый файл — второй раз не пробуем
+                        con.execute("insert or replace into shots values(?, ?, ?)", (p, at, text)); con.commit()
+                        self.left -= 1; time.sleep(0.1)
+                finally: con.close()
+            except Exception:                                            # нет места, занят файл — попробуем при следующем снимке
+                with self.lock: self.left, self.thread = 0, None
+                return
+        if not SHOT_SEARCH: self.clear()
+
+SHOT_INDEX = ShotIndex()
+
+_seen = {"file": None, "codes": {}}
+
+def seen_codes():
+    """{код: (сколько раз, когда в последний раз)} по журналу. Читается один раз, дальше дополняется."""
+    p = os.path.join(DATA_DIR, HISTORY_FILE)
+    if _seen["file"] != p:
+        d = {}
+        for l in reversed(history_lines()):
+            x = l.split("\t", 2)
+            if len(x) == 3: d[x[2]] = (d.get(x[2], (0,))[0] + 1, x[0])
+        _seen.update(file=p, codes=d)
+    return _seen["codes"]
+
+def seen_before(text):
+    """Когда этот код уже сканировали: (раз, когда) или None. Штрихкод товара (EAN, UPC) у всех одинаков — не считаем."""
+    if text.isdigit() and len(text) <= 14: return None
+    return seen_codes().get(text.replace(GS, "<GS>"))
+
+def journal_xlsx(path, lines):
+    """Записи журнала — в книгу Excel. Всё пишется текстом: нули в начале GTIN не теряются, формулы не сработают."""
+    import zipfile
+    from xml.sax.saxutils import escape
+    def cell(v, st=0): return f'<c t="inlineStr"{" s=" + chr(34) + "1" + chr(34) if st else ""}><is><t xml:space="preserve">{escape(re.sub("[\x00-\x08\x0b-\x1f]", " ", v))}</t></is></c>'
+    head = ("Дата", "Время", "Проверка", "GTIN", "Серийный номер", "Код")
+    rows = ["<row>" + "".join(cell(h, 1) for h in head) + "</row>"]
+    for l in lines:
+        x = l.split("\t", 2)
+        if len(x) < 3: rows.append("<row>" + cell("") * 5 + cell(l) + "</row>"); continue
+        f = fields_dict(x[2].replace("<GS>", GS)); d, _, t = x[0].partition(" ")
+        rows.append("<row>" + "".join(map(cell, (d, t, {"НЕ_GS1": "не GS1"}.get(x[1], x[1]), f.get("01", ""), f.get("21", ""), x[2]))) + "</row>")
+    ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'; top = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"; pk = "http://schemas.openxmlformats.org/package/2006"
+    ct = "application/vnd.openxmlformats-officedocument.spreadsheetml."
+    widths = "".join(f'<col min="{i}" max="{i}" width="{w}" customWidth="1"/>' for i, w in enumerate((12, 10, 11, 17, 24, 70), 1))
+    parts = {
+        "[Content_Types].xml": f'<Types xmlns="{pk}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            f'<Override PartName="/xl/workbook.xml" ContentType="{ct}sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="{ct}worksheet+xml"/>'
+            f'<Override PartName="/xl/styles.xml" ContentType="{ct}styles+xml"/></Types>',
+        "_rels/.rels": f'<Relationships xmlns="{pk}/relationships"><Relationship Id="r1" Type="{rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+        "xl/workbook.xml": f'<workbook {ns} xmlns:r="{rel}"><sheets><sheet name="Коды" sheetId="1" r:id="r1"/></sheets></workbook>',
+        "xl/_rels/workbook.xml.rels": f'<Relationships xmlns="{pk}/relationships"><Relationship Id="r1" Type="{rel}/worksheet" Target="worksheets/sheet1.xml"/>'
+            f'<Relationship Id="r2" Type="{rel}/styles" Target="styles.xml"/></Relationships>',
+        "xl/styles.xml": f'<styleSheet {ns}><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>'
+            '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders>'
+            '<cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="2"><xf numFmtId="49" xfId="0" applyNumberFormat="1"/><xf fontId="1" xfId="0" applyFont="1"/></cellXfs></styleSheet>',
+        "xl/worksheets/sheet1.xml": f'<worksheet {ns}><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'
+            f'<cols>{widths}</cols><sheetData>{"".join(rows)}</sheetData><autoFilter ref="A1:F{len(rows)}"/></worksheet>'}
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        for n, x in parts.items(): z.writestr(n, top + x)
 
 def day_title(d):
     return f"{d.day} {MONTHS_OF[d.month - 1]} {d.year}, {WEEKDAYS[d.weekday()]}"

@@ -1539,3 +1539,73 @@ def test_journal_by_day(monkeypatch, tmp_path):
         ent().delete(0, "end"); res.log_day = D(1999, 1, 1); res.show_page("journal"); assert res.log_day is None
     finally:
         r.destroy()
+
+
+def test_seen_before(monkeypatch, tmp_path):
+    """Повтор кода: по журналу и по новым записям; штрихкод товара не считается; другая папка — другой журнал."""
+    monkeypatch.setattr(m, "DATA_DIR", str(tmp_path)); code = "0104600000000008215TEST" + GS + "93Ab1Q"
+    assert m.seen_before(code) is None
+    log = m.App.log
+    log(None, [code, "4607012345677"], [True, False]); n, at = m.seen_before(code); assert n == 1 and at[:2] == "20"
+    log(None, [code], [True]); assert m.seen_before(code)[0] == 2 and m.seen_before("4607012345677") is None
+    m._seen["file"] = None; assert m.seen_before(code)[0] == 2                 # то же самое из файла
+    (tmp_path / "b").mkdir(); monkeypatch.setattr(m, "DATA_DIR", str(tmp_path / "b")); assert m.seen_before(code) is None
+
+
+def test_journal_xlsx(tmp_path):
+    import zipfile, xml.etree.ElementTree as ET
+    p = str(tmp_path / "к.xlsx")
+    m.journal_xlsx(p, ["2026-12-25 09:01:00\tGS1\t0104600000000008215A&<b<GS>93Ab1Q", "2026-12-25 09:00:00\t-\t=1+1", "правка"])
+    with zipfile.ZipFile(p) as z:
+        for n in z.namelist(): ET.fromstring(z.read(n))
+        s = ET.fromstring(z.read("xl/worksheets/sheet1.xml")); q = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+    rows = [["".join(c.itertext()) for c in row] for row in s.iter(q + "row")]
+    assert rows[1] == ["2026-12-25", "09:01:00", "GS1", "04600000000008", "5A&<b", "0104600000000008215A&<b<GS>93Ab1Q"]
+    assert rows[2][5] == "=1+1" and rows[3][5] == "правка"
+
+
+def test_shot_index(monkeypatch, tmp_path):
+    """Поиск по снимкам: читает новые, похожие буквы не мешают, выключили — текст удалён."""
+    monkeypatch.setattr(m, "DATA_DIR", str(tmp_path)); monkeypatch.setattr(m, "SHOT_DIR", str(tmp_path / "s")); monkeypatch.setattr(m, "DATED_FOLDERS", False)
+    monkeypatch.setattr(m, "OCR_MODELS", "нет"); read = []
+    class Fake:
+        def __init__(self, *a, **k): pass
+        def lines(self, im, **k): read.append(im.size); return [[(0, 9, 0, 50, {40: "Ошибка 1067 в cлужбе", 50: "Отчёт за декабрь"}[im.width], 1)]]
+    monkeypatch.setattr(m, "PaddleOcr", Fake); ix = m.ShotIndex(); monkeypatch.setattr(m, "SHOT_INDEX", ix)
+    def wait():
+        end = time.time() + 10
+        while ix.thread and time.time() < end: time.sleep(.01)
+        assert ix.thread is None
+    a = m.save_shot(Image.new("RGB", (40, 20))); wait(); assert read == []     # поиск выключен — ничего не читаем
+    monkeypatch.setattr(m, "SHOT_SEARCH", True); ix.kick(); wait(); b = m.save_shot(Image.new("RGB", (50, 20))); wait()
+    assert read == [(40, 20), (50, 20)]; ix.kick(); wait(); assert len(read) == 2
+    assert ix.search("службе 1O67") == {a} and ix.search("ОТЧЕТ") == {b} and ix.search("отчёт 1067") == set() and ix.search(" ") == set()
+    (tmp_path / "s" / "bad.png").write_bytes(b"x"); ix.kick(); wait(); n = len(read); ix.kick(); wait(); assert len(read) == n
+    monkeypatch.setattr(m, "SHOT_SEARCH", False); ix.clear(); assert not os.path.exists(ix.file())
+
+
+@pytest.mark.skipif(not os.environ.get("DISPLAY") and sys.platform != "win32", reason="нужен экран")
+def test_shots_page_search(monkeypatch, tmp_path):
+    monkeypatch.setattr(m, "DATA_DIR", str(tmp_path)); monkeypatch.setattr(m, "SHOT_DIR", str(tmp_path / "s")); monkeypatch.setattr(m, "OCR_MODELS", "есть")
+    monkeypatch.setattr(m, "SETTINGS_FILE", str(tmp_path / "set.json")); ix = m.ShotIndex(); monkeypatch.setattr(ix, "kick", lambda: None); monkeypatch.setattr(m, "SHOT_INDEX", ix)
+    ps = [m.save_shot(Image.new("RGB", (60, 40), c)) for c in ("red", "green", "blue")]; monkeypatch.setattr(m, "SHOT_SEARCH", False)
+    app = m.App(); r = app.root
+    def find(kind, text=None):
+        todo = [app.results.pages["shots"]]
+        while todo:
+            w = todo.pop(); todo += w.winfo_children()
+            if isinstance(w, kind) and (text is None or w.text == text): return w
+    def tiles(sec=.5):
+        end = time.time() + sec
+        while time.time() < end: r.update(); time.sleep(.005)
+        return len(app.results.scroller.inner.winfo_children())
+    try:
+        res = app.results; res.show_page("shots"); assert tiles() == 3 and not find(m.tk.Entry)
+        find(m.Tile, "Включить поиск").command(); assert m.SHOT_SEARCH and find(m.tk.Entry) and tiles() == 3
+        monkeypatch.setattr(ix, "search", lambda q: {ps[1]} if q == "акт" else set())
+        find(m.tk.Entry).insert(0, "акт"); assert tiles() == 1
+        find(m.tk.Entry).insert("end", "ы"); assert tiles() == 0
+        find(m.tk.Entry).delete(0, "end"); assert tiles() == 3
+        res.add(Image.new("RGB", (50, 50)), [], 1, "тест"); r.update()
+    finally:
+        r.destroy()
