@@ -1,4 +1,5 @@
 """Автотесты логики сканера (без окна и без Windows): python -m pytest -q"""
+import time
 import os
 import sys
 
@@ -1280,7 +1281,7 @@ def test_themes_keep_cards(monkeypatch, tmp_path):
 def test_journal_and_shots_pages(monkeypatch, tmp_path):
     monkeypatch.setattr(m, "DATA_DIR", str(tmp_path)); monkeypatch.setattr(m, "SHOT_DIR", str(tmp_path / "shots"))
     (tmp_path / m.HISTORY_FILE).write_text("первый 111\nвторой 222" + GS + "9\n", encoding="utf-8")
-    assert m.history_lines() == ["второй 222<GS>9", "первый 111"] and m.recent_shots() == []
+    assert m.history_lines() == ["второй 222<GS>9", "первый 111"] and m.saved_shots() == []
     app = m.App(); r = app.root
     try:
         res = app.results
@@ -1290,7 +1291,7 @@ def test_journal_and_shots_pages(monkeypatch, tmp_path):
         assert txt.get("1.0", "end-1c").startswith("второй")
         ent.insert(0, "111"); r.update(); assert txt.get("1.0", "end-1c") == "первый 111"
         res.show_page("shots"); r.update()                                    # пустая папка — без ошибок
-        path = m.save_shot(Image.new("RGB", (300, 200), "red")); assert m.recent_shots() == [path]
+        path = m.save_shot(Image.new("RGB", (300, 200), "red")); assert [p for _, p in m.saved_shots()] == [path]
         res.show_page("shots")
         for _ in range(20): r.update()
         assert len(res.scroller.inner.winfo_children()) == 1
@@ -1451,3 +1452,42 @@ def test_icon():
         ico = m.make_icon(z); assert ico.size == (z, z) and ico.getpixel((0, 0))[3] < 8
         red, plain = m.make_icon(z, rec=True).getpixel((z * 3 // 4, z * 3 // 4)), ico.getpixel((z * 3 // 4, z * 3 // 4))
         assert red[0] > 200 and red[1] < 110 and red != plain
+
+
+@pytest.mark.skipif(not os.environ.get("DISPLAY") and sys.platform != "win32", reason="нужен экран")
+def test_shots_by_day_and_double_click(monkeypatch, tmp_path):
+    import datetime as dt
+    monkeypatch.setattr(m, "DATA_DIR", str(tmp_path)); monkeypatch.setattr(m, "SHOT_DIR", str(tmp_path / "s")); (tmp_path / "s").mkdir()
+    stamp = {"a": (2026, 12, 25, 10), "b": (2026, 12, 25, 9), "c": (2026, 12, 22, 9), "d": (2026, 11, 13, 9)}
+    for n, w in stamp.items():
+        p = tmp_path / "s" / f"{n}.png"; Image.new("RGB", (60, 40), "red").save(p); ts = dt.datetime(*w).timestamp(); os.utime(p, (ts, ts))
+    opened, menus = [], []
+    monkeypatch.setattr(m, "open_file", lambda p: opened.append(os.path.basename(p)))
+    app = m.App(); r = app.root
+    try:
+        res = app.results; monkeypatch.setattr(res, "shot_menu", lambda w, p: menus.append(os.path.basename(p)))
+        def tiles():
+            for _ in range(30): r.update(); time.sleep(.003)
+            return res.scroller.inner.winfo_children()
+        def btn(text):
+            todo = [res.pages["shots"]]
+            while todo:
+                w = todo.pop(); todo += w.winfo_children()
+                if isinstance(w, m.Tile) and w.text and w.text.startswith(text): return w
+        res.show_page("shots"); assert len(tiles()) == 4 and not btn("›").enabled
+        btn("‹").command(); assert res.shot_day == dt.date(2026, 12, 25) and len(tiles()) == 2 and btn("25 декабря 2026, пятница  ·  2")
+        btn("‹").command(); assert len(tiles()) == 1 and btn("22 декабря")
+        btn("‹").command(); assert btn("13 ноября") and not btn("‹").enabled
+        btn("›").command(); assert btn("22 декабря"); btn("Все даты").command(); assert res.shot_day is None
+        c = tiles()[0]
+        c.event_generate("<ButtonPress-1>", x=3, y=3); c.event_generate("<ButtonRelease-1>", x=3, y=3)
+        end = time.time() + .6
+        while time.time() < end: r.update(); time.sleep(.01)
+        assert menus == ["a.png"] and opened == []                            # один щелчок — меню
+        c = tiles()[2]
+        for _ in range(2): c.event_generate("<ButtonPress-1>", x=3, y=3); c.event_generate("<ButtonRelease-1>", x=3, y=3)
+        end = time.time() + .6
+        while time.time() < end: r.update(); time.sleep(.01)
+        assert opened == ["c.png"] and menus == ["a.png"]                     # двойной — файл, без меню
+    finally:
+        r.destroy()

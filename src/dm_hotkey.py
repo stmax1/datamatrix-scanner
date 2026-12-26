@@ -66,7 +66,7 @@ import zxingcpp
 
 GS = "\x1d"
 HERE = os.path.dirname(os.path.abspath(__file__))
-APP_VERSION = "1.15.0"
+APP_VERSION = "1.15.1"
 RUNTIME = 2                      # набор библиотек установщика; сменился — обновление только новым установщиком
 REPO = "stmax1/datamatrix-scanner"
 
@@ -1709,6 +1709,9 @@ def default_shot_dir():
 MONTHS = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь",
           "Ноябрь", "Декабрь"]
 
+MONTHS_OF = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"]
+WEEKDAYS = ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"]
+
 def dated_dir(base, now=None):
     """Папка на сегодня: base\2026-11 Ноябрь\2026-11-01 (по порядку и в проводнике, и по имени)."""
     if not DATED_FOLDERS: return base
@@ -2313,6 +2316,7 @@ class ResultsWindow:
 
     def __init__(self, app):
         self.app = app
+        self.shot_day = None                                 # какой день открыт на странице «Скриншоты»
         self.all_codes, self.cards, self.records = [], [], []   # records — чтобы собрать карточки заново в другой теме
         w = self.win = tk.Toplevel(app.root)
         w.title(APP_TITLE)
@@ -2468,10 +2472,24 @@ class ResultsWindow:
             tk.Label(row, text="Здесь видны только сохранённые скриншоты. Скопированные в папку не попадают.", bg=C["accent_soft"], fg=C["ink"],
                      font=(F_UI, 9)).pack(side="left")
             self.btn(row, "Сохранять все", lambda: (save_settings({"SHOT_AUTOSAVE": True}), self.show_page("shots")), small=True).pack(side="right")
-        files = recent_shots()
-        if not files:
+        shots = saved_shots()
+        if not shots:
             tk.Label(p, text="Пока пусто. Сделайте скриншот и нажмите «Сохранить».", bg=C["bg"], fg=C["muted"], font=(F_UI, 10)).pack(anchor="w", pady=20)
             return
+        days = {}                                            # день → сколько снимков; новые дни первыми
+        for when, _ in shots: days[when.date()] = days.get(when.date(), 0) + 1
+        order = list(days); day = self.shot_day = self.shot_day if self.shot_day in days else None
+        at = order.index(day) if day else -1
+        def go(d): self.shot_day = d; self.show_page("shots")
+        bar = tk.Frame(p, bg=C["bg"]); bar.pack(fill="x", pady=(0, 10))
+        older = self.btn(bar, "‹", lambda: go(order[at + 1]), small=True); older.pack(side="left"); older.set(enabled=at + 1 < len(order))
+        pick = self.btn(bar, (f"{day_title(day)}  ·  {days[day]}" if day else "Все даты") + "  ▾", lambda: self.day_menu(pick, days, go), small=True)
+        pick.pack(side="left", padx=6)
+        newer = self.btn(bar, "›", lambda: go(order[at - 1]), small=True); newer.pack(side="left"); newer.set(enabled=at > 0)
+        if day: self.btn(bar, "Все даты", lambda: go(None), small=True).pack(side="left", padx=(6, 0))
+        tk.Label(bar, text="Двойной щелчок — открыть файл, один — меню", bg=C["bg"], fg=C["muted"], font=(F_UI, 9)).pack(side="right")
+        files = [f for when, f in shots if not day or when.date() == day]
+        if not day: files = files[:30]                       # без выбора дня — только последние
         self.scroller = box = Scroller(p); box.pack(fill="both", expand=True)
         for i in range(3): box.inner.columnconfigure(i, weight=1, uniform="s")
         def cell(i):
@@ -2487,9 +2505,39 @@ class ResultsWindow:
             ph = ImageTk.PhotoImage(th); a = tk.Label(c, image=ph, bg=C["surf"], height=150); a.image = ph; a.pack(fill="x")
             when = datetime.datetime.fromtimestamp(os.path.getmtime(path))
             b = tk.Label(c, text=f"{when:%d.%m.%Y %H:%M}  ·  {size[0]}×{size[1]}", bg=C["surf"], fg=C["muted"], font=(F_UI, 8)); b.pack(pady=(6, 0))
-            for x in (c, a, b): x.bind("<ButtonRelease-1>", lambda e: self.shot_menu(c, path))
+            self.click_or_double((c, a, b), lambda: self.shot_menu(c, path), lambda: open_file(path))
             box.after(1, lambda: cell(i + 1))              # по одному — окно не замирает
         cell(0)
+
+    def day_menu(self, widget, days, go):
+        """Список дней со скриншотами; если их много — по месяцам."""
+        top = tk.Menu(widget, tearoff=0, font=(F_UI, 10)); top.add_command(label="Все даты", command=lambda: go(None)); top.add_separator()
+        months = {}
+        for d in days:
+            m_ = top
+            if len(days) > 14:
+                k = (d.year, d.month)
+                if k not in months:
+                    months[k] = tk.Menu(top, tearoff=0, font=(F_UI, 10)); top.add_cascade(label=f"{MONTHS[d.month - 1]} {d.year}", menu=months[k])
+                m_ = months[k]
+            m_.add_command(label=f"{day_title(d)}  ·  {days[d]}", command=lambda d=d: go(d))
+        try: top.tk_popup(widget.winfo_rootx(), widget.winfo_rooty() + widget.winfo_height() + 4)
+        finally: top.grab_release()
+
+    def click_or_double(self, widgets, one, two):
+        """Один щелчок — one, двойной — two. Меню ждёт треть секунды: вдруг щелчок окажется двойным."""
+        st = {"job": None, "skip": False}
+        def stop():
+            if st["job"]: self.win.after_cancel(st["job"]); st["job"] = None
+        def fire():
+            st["job"] = None
+            if widgets[0].winfo_exists(): one()
+        def up(_):
+            if st["skip"]: st["skip"] = False; return        # это отпускание после двойного
+            stop(); st["job"] = self.win.after(330, fire)
+        def dbl(_): stop(); st["skip"] = True; two()
+        for x in widgets:
+            x.bind("<ButtonRelease-1>", up); x.bind("<Double-Button-1>", dbl); x.bind("<ButtonRelease-3>", lambda e: (stop(), one()))
 
     def shot_menu(self, widget, path):
         def load():
@@ -2497,7 +2545,8 @@ class ResultsWindow:
         def run(fn):
             try: fn()
             except Exception as ex: self.flash(f"Не получилось: {ex}")
-        popup(widget, [("Копировать", "", lambda: run(lambda: self.flash("Скопировано" if copy_image(load()) else "Не удалось скопировать"))),
+        popup(widget, [("Открыть", "двойной щелчок", lambda: run(lambda: open_file(path))),
+                       ("Копировать", "", lambda: run(lambda: self.flash("Скопировано" if copy_image(load()) else "Не удалось скопировать"))),
                        ("Открыть в редакторе", "", lambda: run(lambda: ShotEditor(self.app, load()))),
                        ("Закрепить поверх окон", "", lambda: run(lambda: PinWindow(self.app, load(), widget.winfo_rootx(), widget.winfo_rooty()))),
                        None, ("Показать в папке", "", lambda: reveal_file(path))])
@@ -3967,7 +4016,7 @@ class Tile(tk.Canvas):
         if self.style == "outline" and self.selected: return C["accent"], None, C["on_acc"], C["on_acc"]
         if self.style == "outline":
             fill = UI["tile_hover"] if self.hover and self.enabled else C["surf"]
-            return fill, C["line"], C["ink"], UI["icon"]
+            return fill, C["line"], C["ink"] if self.enabled else UI["icon_off"], UI["icon"] if self.enabled else UI["icon_off"]
         if not self.enabled: return None, None, UI["icon_off"], UI["icon_off"]
         if self.selected: return UI["tile_on"], None, C["on_acc"], C["on_acc"]
         return (UI["tile_hover"] if self.hover else None), None, C["ink"], UI["icon"]
@@ -6609,15 +6658,24 @@ def history_lines(limit=400000):
     if n > limit: lines = lines[1:]                          # первая строка могла попасть наполовину
     return [l.replace(GS, "<GS>") for l in reversed(lines) if l.strip()]
 
-def recent_shots(limit=30):
+def saved_shots():
+    """[(когда, путь)] всех сохранённых скриншотов, новые сверху."""
     found = []
     for folder, _, names in os.walk(shot_dir()):
         for n in names:
             if n.lower().endswith((".png", ".jpg", ".jpeg")):
                 p = os.path.join(folder, n)
-                try: found.append((os.path.getmtime(p), p))
+                try: found.append((datetime.datetime.fromtimestamp(os.path.getmtime(p)), p))
                 except OSError: pass
-    return [p for _, p in sorted(found, reverse=True)[:limit]]
+    return sorted(found, reverse=True)
+
+def day_title(d):
+    return f"{d.day} {MONTHS_OF[d.month - 1]} {d.year}, {WEEKDAYS[d.weekday()]}"
+
+def open_file(path):
+    """Открыть файл программой по умолчанию. Через проводник — чтобы она не получила права администратора от сканера."""
+    if IS_WIN: subprocess.Popen(["explorer", os.path.normpath(path)])
+    else: subprocess.Popen(["xdg-open", path])
 
 def open_history():
     p = os.path.join(DATA_DIR, HISTORY_FILE)
