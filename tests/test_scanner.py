@@ -1420,6 +1420,7 @@ def test_new_ocr_rows_and_tidy():
     assert m.ocr_row_text([p(0, 0, 90, "Esc —"), p(0, 85, 200, "- отменить")]) == "Esc — отменить"
     assert m.ocr_tidy("Ошибка Ох80070005") == "Ошибка 0x80070005"
     assert m.ocr_tidy("Файл C:ProgramData|Agent)config.json") == "Файл C:\\ProgramData\\Agent\\config.json"
+    assert m.ocr_tidy("(О1 + GTIN) и О0О «Мир»") == "(01 + GTIN) и ООО «Мир»"
     for same in ("https://example.com/a", "(01)04600000000008(21)A(93)b", "в 10:45", "C: диск", "if (a) {b}"):
         assert m.ocr_tidy(same) == same
 

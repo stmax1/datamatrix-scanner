@@ -1398,6 +1398,7 @@ def ocr_tidy(s):
     s = re.sub(r"(?<!\w)[0OoОо][xх](?=[0-9A-Fa-f]{2})", "0x", s.replace("…", "..."))
     s = re.sub(r"\.{4,}", "...", s)
     s = re.sub(r"(?<!\w)[ОO][0ОO]{2}(?= ?[«\"])", "ООО", s)
+    s = re.sub(r"(?<!\w)[ОO](?=\d+(?!\w))", "0", s)          # «О1» → «01»
     def path(m):
         w = m.group(0)
         if not re.search(r"[\\|(){}]", w[2:]): return w
