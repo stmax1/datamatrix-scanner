@@ -67,7 +67,7 @@ import zxingcpp
 
 GS = "\x1d"
 HERE = os.path.dirname(os.path.abspath(__file__))
-APP_VERSION = "1.16.0"
+APP_VERSION = "1.16.1"
 RUNTIME = 2                      # набор библиотек установщика; сменился — обновление только новым установщиком
 REPO = "stmax1/datamatrix-scanner"
 
@@ -5584,9 +5584,10 @@ def layout_regions(sizes, mode="column", gap=REGION_GAP):
         return pos, (max(1, x - gap), max(h for _, h in sizes))
     return pos, (max(w for w, _ in sizes), max(1, y - gap))
 
-def compose_regions(images, mode="column", gap=REGION_GAP, bg=(255, 255, 255)):
-    """Склеить картинки областей в одну."""
+def compose_regions(images, mode="column", gap=REGION_GAP, bg=None):
+    """Склеить картинки областей в одну. Промежутки белые, а рядом с овалом или контуром — чёрные, как фон у них."""
     if len(images) == 1: return images[0]
+    if bg is None: bg = shape_bg(images)
     pos, size = layout_regions([im.size for im in images], mode, gap)
     out = Image.new("RGB", size, bg)
     for im, p in zip(images, pos): out.paste(im.convert("RGB"), p)
@@ -5604,11 +5605,17 @@ def region_mask(shape, pts, size, ss=2):
     else: dr.polygon([(x * (W * ss - 1), y * (H * ss - 1)) for x, y in pts], fill=255)
     return mask if ss == 1 else mask.resize((W, H), Image.BOX)
 
-def shaped_crop(img, box, shape="rect", pts=None):
-    """Кусок картинки по форме выделения; за пределами овала или контура — белый фон."""
+def shaped_crop(img, box, shape="rect", pts=None, bg="black"):
+    """Кусок картинки по форме выделения; за пределами овала или контура — чёрный фон."""
     im = img.crop(box)
     if shape == "rect": return im
-    return Image.composite(im, Image.new("RGB", im.size, "white"), region_mask(shape, pts, im.size))
+    out = Image.composite(im, Image.new("RGB", im.size, bg), region_mask(shape, pts, im.size))
+    out.info["shape_bg"] = bg
+    return out
+
+def shape_bg(images):
+    """Цвет промежутков между областями: как фон вокруг овала или контура, если такие есть."""
+    return next((im.info["shape_bg"] for im in images if "shape_bg" in im.info), "white")
 
 def window_rects():
     """Окна на экране сверху вниз: [(рамка окна, [рамки его частей]), …] — для выделения ровно по краю."""
@@ -6570,8 +6577,11 @@ class App:
                 return
             raws = [shaped_crop(p["o"].img, p["box"], p["shape"], p["pts"]) for p in parts]
             # пометки — на каждой области отдельно, затем области склеиваются в один кадр
-            crop = compose_regions([render_marks(im, p["marks"]) if p["marks"] else im for im, p in zip(raws, parts)], layout)
+            crop = compose_regions([render_marks(im, p["marks"]) if p["marks"] else im for im, p in zip(raws, parts)],
+                                   layout, bg=shape_bg(raws))
             raw = compose_regions(raws, layout)
+            if action in ("code", "text"):   # распознаванию нужен белый фон: коду — светлое поле вокруг
+                raw = compose_regions([shaped_crop(p["o"].img, p["box"], p["shape"], p["pts"], "white") for p in parts], layout)
             pos = layout_regions([im.size for im in raws], layout)[0]
             marks = [mk for p, (px, py) in zip(parts, pos) for mk in shift_marks(p["marks"], px, py)]
             o, (l, t, r, b) = parts[0]["o"], parts[0]["box"]

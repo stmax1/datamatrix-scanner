@@ -494,6 +494,9 @@ def test_layout_and_compose_regions():
     out = m.compose_regions([Image.new("RGB", (100, 50), "red"), Image.new("RGB", (60, 80), "blue")], "row")
     assert out.size == (168, 80) and out.getpixel((10, 10)) == (255, 0, 0) and out.getpixel((120, 70)) == (0, 0, 255)
     assert out.getpixel((104, 10)) == (255, 255, 255)                     # промежуток между областями
+    oval = m.shaped_crop(Image.new("RGB", (100, 50), "red"), (0, 0, 100, 50), "ellipse")
+    out = m.compose_regions([oval, Image.new("RGB", (60, 80), "blue")], "row")
+    assert out.getpixel((1, 1)) == out.getpixel((104, 10)) == (0, 0, 0)    # рядом с овалом промежуток тоже чёрный
 
 
 def test_region_handles():
@@ -1248,7 +1251,14 @@ def test_ellipse_and_freehand(monkeypatch):
             key(sym); mouse(path); assert sel["box"] == (200, 200, 400, 300)
             finish("copy"); im = got.pop()
             assert im.size == (200, 100) and im.getpixel((100, 60)) == (10, 120, 200)
-            assert im.getpixel((2, 2)) == im.getpixel((197, 2)) == (255, 255, 255)   # за контуром — белое
+            assert im.getpixel((2, 2)) == im.getpixel((197, 2)) == (0, 0, 0)         # за контуром — чёрное
+            for action, name in (("code", "process"), ("text", "ocr")):               # распознаванию — белое
+                o, sel, finish, mouse, key = _picker(app, m)
+                monkeypatch.setattr(app, name, lambda im, *a, **k: got.append(im))
+                o.img.paste((10, 120, 200), (0, 0, *o.img.size)); key(sym); mouse(path); finish(action)
+                end = time.time() + 3
+                while not got and time.time() < end: r.update()
+                im = got.pop(); assert im.getpixel((2, 2)) == (255, 255, 255) and im.getpixel((100, 60)) == (10, 120, 200)
         o, sel, finish, mouse, key = _picker(app, m)
         o.img.paste((10, 120, 200), (0, 0, *o.img.size)); mouse([(200, 200), (400, 300)])
         key("2"); assert sel["active"].shape == "ellipse"                      # выделенное — в овал и обратно
