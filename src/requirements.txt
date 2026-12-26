@@ -11,3 +11,5 @@ winrt-Windows.Storage.Streams>=3.0,<4; sys_platform == "win32"
 winrt-Windows.Globalization>=3.0,<4; sys_platform == "win32"
 winrt-Windows.Foundation>=3.0,<4; sys_platform == "win32"
 winrt-Windows.Foundation.Collections>=3.0,<4; sys_platform == "win32"
+numpy>=2.0                    # распознавание текста
+onnxruntime>=1.20

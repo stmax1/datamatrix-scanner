@@ -17,6 +17,7 @@ HOTKEY_SCREEN = "ctrl+alt+f"     # весь экран под курсором
 HOTKEY_OCR = "win+shift+t"       # распознать текст в выделенной области (как «Извлечение текста» в PowerToys)
 SCAN_FORMATS = "all"             # "all" — DataMatrix, QR и штрихкоды (EAN, UPC, Code128, Code39, ITF…); "dm" — только DataMatrix
 OCR_LANG = "auto"                # язык распознавания текста: "auto" — языки Windows, или тег, например "ru", "en-US"
+OCR_ENGINE = "new"               # распознавание текста: "new" — точный движок из комплекта, "system" — встроенный в Windows
 HOTKEY_SHOT = "f1"               # скриншот области: копировать / закрепить поверх окон / сохранить
 SHOT_DIR = ""                    # папка скриншотов ("" — «Изображения\Скриншоты сканера»)
 PANEL_POS = []                    # место панелей скриншота: [правый край, верх] в долях экрана; [] — сверху по центру
@@ -65,8 +66,8 @@ import zxingcpp
 
 GS = "\x1d"
 HERE = os.path.dirname(os.path.abspath(__file__))
-APP_VERSION = "1.14.2"
-RUNTIME = 1                      # набор библиотек установщика; сменился — обновление только новым установщиком
+APP_VERSION = "1.15.0"
+RUNTIME = 2                      # набор библиотек установщика; сменился — обновление только новым установщиком
 REPO = "stmax1/datamatrix-scanner"
 
 # Установленная версия (через Setup) хранит настройки и журнал в %APPDATA%, чтобы они переживали
@@ -89,7 +90,7 @@ for _env, _sub in (("TCL_LIBRARY", "tcl8.6"), ("TK_LIBRARY", "tk8.6")):
 SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
 SETTING_KEYS = ["HOTKEY_SELECT", "HOTKEY_SCREEN", "HOTKEY_OCR", "HOTKEY_SHOT", "HOTKEY_REC", "REC_FORMAT", "REC_FPS",
                 "REC_CURSOR", "REC_DIR", "SHOT_DIR", "SHOT_AUTOSAVE", "PANEL_POS", "THEME", "DATED_FOLDERS", "RUN_AS_ADMIN", "SCAN_FORMATS", "GS_MODE", "COPY_KI_ONLY",
-                "WARN_NOT_GS1", "SHOW_WINDOW", "SHOW_TOAST", "BEEP", "UPDATE_CHECK", "UPDATE_SEEN", "OCR_LANG", "OCR_KEEP_LINES"]
+                "WARN_NOT_GS1", "SHOW_WINDOW", "SHOW_TOAST", "BEEP", "UPDATE_CHECK", "UPDATE_SEEN", "OCR_ENGINE", "OCR_LANG", "OCR_KEEP_LINES"]
 DEFAULTS = {k: globals()[k] for k in SETTING_KEYS}
 
 def load_settings():
@@ -1355,7 +1356,206 @@ def ocr_debug(img, dbg, result):
     except Exception:
         pass
 
+# --- основной движок: модели PP-OCRv5 (PaddleOCR) через onnxruntime ---
+OCR_MODELS = next((p for p in (os.path.join(HERE, "ocr-models"), os.path.join(sys.prefix, "Lib", "ocr-models"))
+                   if os.path.exists(os.path.join(p, "rec.onnx"))), None)
+
+def ocr_chars(path):
+    """Список символов из rec.yml (раздел character_dict)."""
+    out, on = [], False
+    for line in open(path, encoding="utf-8").read().split("\n"):
+        if line.strip() == "character_dict:": on = True; continue
+        if not on: continue
+        m = re.match(r"\s*- (.*)$", line)
+        if not m: break
+        v = m.group(1)
+        if len(v) >= 2 and v[0] == v[-1] == "'": v = v[1:-1].replace("''", "'")
+        elif len(v) >= 2 and v[0] == v[-1] == '"': v = v[1:-1].encode().decode("unicode_escape") if "\\" in v else v[1:-1]
+        out.append(v)
+    return out
+
+def ocr_components(mask):
+    """Связные области маски: [[(y, x0, x1), …], …] — отрезки строк каждой области."""
+    import numpy as np
+    parent, runs, prev = [], [], []
+    def find(a):
+        while parent[a] != a: parent[a] = parent[parent[a]]; a = parent[a]
+        return a
+    for y in np.flatnonzero(mask.any(1)):
+        d = np.diff(np.concatenate(([0], mask[y].astype(np.int8), [0])))
+        cur = []
+        for a, b in zip(np.flatnonzero(d == 1), np.flatnonzero(d == -1)):
+            i = len(parent); parent.append(i); runs.append((int(y), int(a), int(b))); cur.append(i)
+            for j in prev:
+                if runs[j][0] == y - 1 and runs[j][1] <= b and runs[j][2] >= a: parent[find(j)] = find(i)
+        prev = cur
+    g = {}
+    for i in range(len(runs)): g.setdefault(find(i), []).append(runs[i])
+    return list(g.values())
+
+def ocr_tidy(s):
+    """Поправки, которые видны из самого текста: 0x… и пути Windows (тонкую «\\» модель читает как скобку или черту)."""
+    s = re.sub(r"(?<!\w)[0OoОо][xх](?=[0-9A-Fa-f]{2})", "0x", s.replace("…", "..."))
+    s = re.sub(r"\.{4,}", "...", s)
+    s = re.sub(r"(?<!\w)[ОO][0ОO]{2}(?= ?[«\"])", "ООО", s)
+    def path(m):
+        w = m.group(0)
+        if not re.search(r"[\\|(){}]", w[2:]): return w
+        w = w[:2] + re.sub(r"(?<=\w)[|(){}\\]{1,2}(?=\w)", r"\\", re.sub(r"^[|(){}\\]*", "", w[2:]))
+        return w[:2] + "\\" + w[2:]
+    return re.sub(r"(?<!\w)[A-Z]:(?!//)[\w|(){}\\][^\s:;,\"']*", path, s)
+
+def ocr_rows(res):
+    """Куски текста → строки: на одной высоте — вместе, слева направо."""
+    rows = []
+    for l in sorted(res, key=lambda l: (l[0] + l[1]) / 2):
+        c, h = (l[0] + l[1]) / 2, l[1] - l[0]
+        if rows and abs(c - sum((x[0] + x[1]) / 2 for x in rows[-1]) / len(rows[-1])) < 0.4 * h: rows[-1].append(l)
+        else: rows.append([l])
+    return [sorted(r, key=lambda l: l[2]) for r in rows]
+
+def ocr_row_text(row):
+    """Куски одной строки в текст: близкие — через пробел, далёкие (столбцы) — через два."""
+    s = ""
+    for n, l in enumerate(row):
+        t = l[4]
+        if n:
+            gap = l[2] - row[n - 1][3]
+            if gap < l[1] - l[0] and re.search(r"[—–_-]$", s) and re.match(r"[—–-] ", t):   # одно тире попало в оба куска
+                s, t = re.sub(r"[—–_-]$", "—", s), t[2:]
+            s += "  " if gap > 1.2 * (l[1] - l[0]) else " "
+        s += t
+    return s
+
+class PaddleOcr:
+    """Поиск строк (det) и чтение (rec) моделями PP-OCRv5. Работает на процессоре, без интернета."""
+    def __init__(self, folder, fast=True):
+        os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")   # иначе numpy сразу берёт полгигабайта под потоки
+        import numpy, onnxruntime as ort
+        global np; np = numpy
+        so = ort.SessionOptions(); so.log_severity_level = 3; so.intra_op_num_threads = 2   # остальное — потоками в lines()
+        so.enable_cpu_mem_arena = so.enable_mem_pattern = fast   # быстрее на треть, но на снимке всего экрана — лишние 700 МБ
+        so.add_session_config_entry("session.intra_op.allow_spinning", "0")                  # не жечь процессор в ожидании
+        f = lambda n: ort.InferenceSession(os.path.join(folder, n), so, providers=["CPUExecutionProvider"])
+        self.det, self.rec = f("det.onnx"), f("rec.onnx")
+        self.chars = [""] + ocr_chars(os.path.join(folder, "rec.yml")) + [" "]
+        cyr = np.array([bool(re.match(r"[\u0400-\u04FF]", c)) for c in self.chars])
+        lat = np.array([c.isalpha() and not k for c, k in zip(self.chars, cyr)])
+        no = np.array([c == "№" for c in self.chars])     # «№» внутри слова — это прочитанная латинская N
+        self.cyr, self.lat, self.no = cyr, lat, no
+        self.alien = np.array([bool(k) and not re.match(r"[А-Яа-яЁё]", c) for c, k in zip(self.chars, cyr)])   # «і», «ѕ»…
+        # буквы, которые в другом алфавите ни на что не похожи: по ним язык слова виден сразу
+        self.only_lat = np.array([bool(l) and c not in "aceopxykmnrtubhigABCEHKMOPTXY" for c, l in zip(self.chars, lat)])
+        self.only_cyr = np.array([len(c) == 1 and c in "бджзйлфцчшщъыьэюяБГДЖИЙЛПФЦЧШЩЪЫЬЭЮЯ" for c in self.chars])
+
+    def boxes(self, im, scale):
+        """([(x0, y0, x1, y1)], наклон строк в градусах)"""
+        W, H = im.size
+        w, h = max(32, round(W * scale / 32) * 32), max(32, round(H * scale / 32) * 32)
+        a = np.asarray(im.resize((w, h), Image.BICUBIC), np.float32)[:, :, ::-1] / 255
+        a = (a - np.array([.485, .456, .406], np.float32)) / np.array([.229, .224, .225], np.float32)
+        p = self.det.run(None, {"x": a.transpose(2, 0, 1)[None]})[0][0, 0]
+        out, tilt = [], []
+        for rs in ocr_components(p > 0.3):
+            y0, y1 = rs[0][0], max(r[0] for r in rs) + 1
+            x0, x1 = min(r[1] for r in rs), max(r[2] for r in rs)
+            n = np.array([b - a for _, a, b in rs], np.float64); area = n.sum()
+            if y1 - y0 < 3 or x1 - x0 < 3 or sum(float(p[y, a:b].sum()) for y, a, b in rs) / area < 0.6: continue
+            if x1 - x0 > 4 * area / (x1 - x0):               # длинная строка — по ней виден наклон
+                ys = np.array([r[0] for r in rs]); xs = np.array([(r[1] + r[2]) / 2 for r in rs])
+                mx, my = (xs * n).sum() / area, (ys * n).sum() / area
+                var = (((xs - mx) ** 2 + n ** 2 / 12) * n).sum()
+                tilt.append((math.degrees(math.atan(((xs - mx) * (ys - my) * n).sum() / var * (H / h) / (W / w))), x1 - x0))
+            d = area * 1.5 / (2 * (x1 - x0 + y1 - y0))       # расширение, как в DBPostProcess
+            out.append((max(0, (x0 - d) * W / w), max(0, (y0 - d) * H / h), min(W, (x1 + d) * W / w), min(H, (y1 + d) * H / h)))
+        tilt.sort(); half, acc, ang = sum(t[1] for t in tilt) / 2, 0, 0.0
+        for g, wt in tilt:
+            acc += wt
+            if acc >= half: ang = g; break
+        return out, ang
+
+    def read(self, im, box):
+        c = im.crop([round(v) for v in box])
+        w = max(48, min(3200, round(c.width * 48 / max(1, c.height))))
+        a = (np.asarray(c.resize((w, 48), Image.BICUBIC), np.float32)[:, :, ::-1] / 255 - .5) / .5
+        p = self.rec.run(None, {"x": a.transpose(2, 0, 1)[None]})[0][0]
+        k = self.one_script(p)
+        v = p.max(1)
+        keep = (k != 0) & (np.concatenate(([True], k[1:] != k[:-1])))
+        return "".join(self.chars[i] for i in k[keep]), float(v[keep].mean()) if keep.any() else 0.0
+
+    def one_script(self, p):
+        """Лучшие символы по кадрам, но каждое слово — одним алфавитом: модель путает похожие буквы
+        (Sеrvеr с русскими «е»). Слово со смесью читаем заново: только латиницей и только кириллицей —
+        и берём более вероятный вариант; если буквы одинаковы на вид, решают соседние слова."""
+        k = p.argmax(1); isl = self.cyr | self.lat | self.no
+        at = np.flatnonzero(isl[k])
+        if not len(at): return k
+        # слово — буквы подряд, между которыми только пустые кадры
+        words = [[at[0], at[0]]]
+        for a in at[1:]:
+            if (k[words[-1][1] + 1:a] == 0).all() or isl[k[words[-1][1] + 1:a]].all(): words[-1][1] = a
+            else: words.append([a, a])
+        lp = np.log(np.maximum(p, 1e-7)); res = []
+        for a, b in words:
+            q = lp[a:b + 1]; v = []
+            for ban in (self.lat | self.alien | self.no, self.cyr | self.no):   # 0 — кириллица, 1 — латиница
+                z = np.where(ban, -99.0, q); v.append((float(z.max(1).sum()), z.argmax(1)))
+            seg, top = k[a:b + 1], q.max(1)
+            own = float(np.exp(top[self.only_lat[seg]]).sum() - np.exp(top[self.only_cyr[seg]]).sum())
+            res.append((a, b, 100 * own if abs(own) > 0.5 else v[1][0] - v[0][0], v))
+        for n, (a, b, d, v) in enumerate(res):
+            seg = k[a:b + 1]
+            mixed = (self.cyr[seg].any() and self.lat[seg].any()) or self.alien[seg].any() or (self.no[seg].any() and (~self.no & isl)[seg].any())
+            if abs(d) < 3:                               # не различить — как у ближайшего уверенного слова
+                near = [(abs(m - n), x[2]) for m, x in enumerate(res) if abs(x[2]) >= 3]
+                if mixed and near: d = min(near)[1]
+                elif not mixed: continue
+            elif not mixed: continue
+            k[a:b + 1] = v[1 if d > 0 else 0][1]
+        return k
+
+    def lines(self, im, pad=16):
+        """[[(y0, y1, x0, x1, текст, уверенность), …], …] — строки сверху вниз, куски слева направо."""
+        from concurrent.futures import ThreadPoolExecutor
+        im = im.convert("RGB")
+        q = Image.new("RGB", (im.width + 2 * pad, im.height + 2 * pad), im.getpixel((0, 0))); q.paste(im, (pad, pad))
+        scale = max(0.4, min(1.5 if max(q.size) < 900 else 1.0, 2600 / max(q.size)))
+        bs, ang = self.boxes(q, scale)
+        if 0.7 < abs(ang) < 20:                              # фото под углом: выравниваем и ищем строки заново
+            q = q.rotate(ang, Image.BICUBIC, expand=True, fillcolor=q.getpixel((0, 0))); bs, _ = self.boxes(q, scale)
+        with ThreadPoolExecutor(4) as ex: got = list(ex.map(lambda b: self.read(q, b), bs))
+        res = [(b[1] - pad, b[3] - pad, b[0] - pad, b[2] - pad, ocr_tidy(t.strip()), c)
+               for b, (t, c) in zip(bs, got) if t.strip() and c > 0.5]
+        return ocr_rows(res)
+
+_paddle = {"o": None, "t": None}
+_paddle_lock = threading.Lock()
+
+def _paddle_free():
+    with _paddle_lock: _paddle["o"] = None
+
+def run_paddle(img):
+    """Строки текста. Модели держим в памяти минуту после последнего распознавания."""
+    with _paddle_lock:
+        if _paddle["t"]: _paddle["t"].cancel()
+        if img.width * img.height > 1.5e6: rows = PaddleOcr(OCR_MODELS, fast=False).lines(img)     # большой снимок — бережём память
+        else:
+            o = _paddle["o"] = _paddle["o"] or PaddleOcr(OCR_MODELS)
+            rows = o.lines(img)
+        t = _paddle["t"] = threading.Timer(60, _paddle_free); t.daemon = True; t.start()
+    out = [ocr_row_text(r) for r in rows]
+    ocr_debug(img, [f"[новый движок] {x[5]:.2f}  {x[4]}" for r in rows for x in r], out)
+    return out
+
 def run_ocr(img):
+    """Возвращает (строки, языки): новый движок, а если он выключен, не установлен или не сработал — встроенный."""
+    if OCR_ENGINE == "new" and OCR_MODELS and OCR_LANG.lower().split("-")[0] in ("auto", "ru", "rus", "en", "eng"):
+        try: return run_paddle(img), "ru+en"
+        except Exception: pass                               # нет библиотек или модель не загрузилась
+    return run_system_ocr(img)
+
+def run_system_ocr(img):
     """Возвращает (строки, языки). Windows — встроенный Windows.Media.Ocr, Linux — tesseract."""
     im = img.convert("RGB")
     w, h = im.size
@@ -2714,6 +2914,11 @@ class SettingsPage:
 
         # --- текст ---
         sec = self.section(right, "Распознавание текста")
+        self.engine = tk.StringVar(value=OCR_ENGINE)
+        for val, txt in (("new", "Точное (русский и английский)" if OCR_MODELS else "Точное — нет в этой сборке, нужен новый установщик"),
+                         ("system", "Встроенное в Windows" if IS_WIN else "Tesseract")):
+            tk.Radiobutton(sec, text=txt, value=val, variable=self.engine, bg=C["surf"], fg=C["ink"], font=(F_UI, 10),
+                           activebackground=C["surf"], selectcolor=C["surf"], anchor="w", highlightthickness=0, bd=0).pack(fill="x", pady=1)
         row = tk.Frame(sec, bg=C["surf"]); row.pack(fill="x", pady=(0, 4))
         tk.Label(row, text="Язык", bg=C["surf"], fg=C["ink"], font=(F_UI, 10), width=6, anchor="w").pack(side="left")
         self.langs = [("auto", "Как в Windows (языки системы)" if IS_WIN else "Русский + английский")] + ocr_languages()
@@ -2887,7 +3092,7 @@ class SettingsPage:
     # --- кнопки ---
     def reset(self):
         for k in self.fields: self.set_key(k, DEFAULTS[k])
-        self.gs.set(DEFAULTS["GS_MODE"])
+        self.engine.set(DEFAULTS["OCR_ENGINE"]); self.gs.set(DEFAULTS["GS_MODE"])
         self.fmt.set(DEFAULTS["SCAN_FORMATS"])
         self.lang_var.set(self.lang_names[0])
         self.shot_dir.set(default_shot_dir())
@@ -2921,7 +3126,7 @@ class SettingsPage:
                   "SHOT_DIR": "" if not sd or os.path.normcase(sd) == os.path.normcase(default_shot_dir()) else sd,
                   "SHOT_AUTOSAVE": self.v_autosave.get(), "DATED_FOLDERS": self.v_dated.get(), "GS_MODE": self.gs.get(),
                   "COPY_KI_ONLY": self.v_ki.get(), "SCAN_FORMATS": self.fmt.get(), "WARN_NOT_GS1": self.v_warn.get(),
-                  "OCR_LANG": lang, "OCR_KEEP_LINES": self.v_lines.get(), "SHOW_WINDOW": self.v_win.get(),
+                  "OCR_ENGINE": self.engine.get(), "OCR_LANG": lang, "OCR_KEEP_LINES": self.v_lines.get(), "SHOW_WINDOW": self.v_win.get(),
                   "SHOW_TOAST": self.v_toast.get(), "BEEP": self.v_beep.get(), "UPDATE_CHECK": self.v_upd.get()}
         admin_was = RUN_AS_ADMIN
         if IS_WIN: values["RUN_AS_ADMIN"] = self.v_admin.get()

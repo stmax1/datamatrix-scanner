@@ -12,3 +12,4 @@ command.txt
 ocr_debug.txt
 ocr_last.png
 ocr_spaced_*.png
+src/ocr-models/

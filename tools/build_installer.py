@@ -5,7 +5,7 @@
 Что делает:
   1. Скачивает Python 3.12 для Windows x64 с Tcl/Tk и зависимостями из conda-forge
      (там есть tkinter, в отличие от «embeddable» Python с python.org).
-  2. Скачивает колёса под win_amd64 / cp312 с PyPI (zxing-cpp, Pillow, mss, pystray, imageio-ffmpeg, winrt-*)
+  2. Скачивает колёса под win_amd64 / cp312 с PyPI (zxing-cpp, Pillow, mss, pystray, imageio-ffmpeg, winrt-*, onnxruntime)
      и раскладывает их в site-packages.
   3. Удаляет лишнее (тесты, заголовки, .pdb), добавляет DataMatrixScanner.exe (копия pythonw.exe).
   4. Собирает установщик NSIS (installer/setup.nsi).
@@ -21,6 +21,7 @@
 """
 import argparse
 import glob
+import hashlib
 import io
 import json
 import os
@@ -39,8 +40,17 @@ PY_SERIES = "3.12"
 WHEELS = ["zxing-cpp==3.1.1", "pillow==13.0.0", "mss==10.2.0", "pystray==0.19.5", "six==1.17.0", "imageio-ffmpeg==0.6.0",
           "winrt-runtime==3.2.1", "winrt-Windows.Media.Ocr==3.2.1", "winrt-Windows.Graphics.Imaging==3.2.1",
           "winrt-Windows.Storage.Streams==3.2.1", "winrt-Windows.Globalization==3.2.1",
-          "winrt-Windows.Foundation==3.2.1", "winrt-Windows.Foundation.Collections==3.2.1"]
-SKIP_WHEELS = ("python_xlib",)                       # нужен pystray только на Linux
+          "winrt-Windows.Foundation==3.2.1", "winrt-Windows.Foundation.Collections==3.2.1",
+          "numpy==2.5.5", "onnxruntime==1.32.0"]
+# Модели распознавания текста PP-OCRv5 (PaddleOCR, Apache-2.0): версия и контрольная сумма закреплены
+HF = "https://huggingface.co/PaddlePaddle"
+REC, DET = (f"{HF}/eslav_PP-OCRv5_mobile_rec_onnx/resolve/9a32171fc5718746875e1a261818884517975013",
+            f"{HF}/PP-OCRv5_mobile_det_onnx/resolve/e6f4fa85f00e168c862bc462aebca69eef9b3d3d")
+OCR_MODELS = {
+    "det.onnx": (DET + "/inference.onnx", "a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d"),
+    "rec.onnx": (REC + "/inference.onnx", "b3018ef2b09a0250b6e0c8e871c927098363e5fd4df890cc68e8358eb0aaf1bd"),
+    "rec.yml": (REC + "/inference.yml", "025039bac23eb4a308efcefa4d58eab3af440767815c6ba6938468bf6353ee5a")}
+SKIP_WHEELS = ("python_xlib", "sympy", "mpmath", "protobuf", "flatbuffers", "packaging")   # для Linux и для обучения моделей
 SKIP_CONDA = {"ucrt", "vc", "python_abi", "pip", "tzdata", "ca-certificates"}
 
 
@@ -205,6 +215,27 @@ def install_wheels(cache, rt):
                     f.write(z.read(nm))
 
 
+def trim_wheels(rt):
+    """Из numpy и onnxruntime — только то, что нужно для работы: без тестов, обучения и заголовков."""
+    sp = os.path.join(rt, "Lib", "site-packages")
+    for d in ["onnxruntime/transformers", "onnxruntime/quantization", "onnxruntime/tools", "onnxruntime/datasets",
+              "onnxruntime/backend", "numpy/_core/include", "numpy/_core/lib", "numpy/f2py", "numpy/random/lib"]:
+        shutil.rmtree(os.path.join(sp, d), ignore_errors=True)
+    for p in glob.glob(os.path.join(sp, "numpy", "**", "tests"), recursive=True):
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def fetch_models(cache, dst):
+    os.makedirs(dst, exist_ok=True)
+    for name, (url, sha) in OCR_MODELS.items():
+        p = download(url, os.path.join(cache, "ocr-models", name))
+        with open(p, "rb") as f:
+            if hashlib.sha256(f.read()).hexdigest() != sha:
+                os.remove(p)
+                sys.exit(f"контрольная сумма не сошлась: {name}")
+        shutil.copy2(p, os.path.join(dst, name))
+
+
 # ---------------------- NSIS ----------------------
 def find_makensis():
     for c in [shutil.which("makensis"), r"C:\Program Files (x86)\NSIS\makensis.exe", r"C:\Program Files\NSIS\makensis.exe"]:
@@ -231,6 +262,8 @@ def main():
         extract_conda(resolve_conda(args.cache), args.cache, rt)
         trim_runtime(rt)
         install_wheels(args.cache, rt)
+        trim_wheels(rt)
+        fetch_models(args.cache, os.path.join(rt, "Lib", "ocr-models"))
         shutil.copy2(os.path.join(rt, "pythonw.exe"), os.path.join(rt, "DataMatrixScanner.exe"))
     size = sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(rt) for f in fs)
     log(f"среда выполнения: {size / 1e6:.0f} МБ")

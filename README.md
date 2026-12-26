@@ -20,7 +20,7 @@
 
 - **Ctrl+Alt+D** — обвести мышью код на экране → он в буфере обмена. DataMatrix, QR, EAN-13/8, UPC, Code 128, Code 39, ITF и др.
 - **Ctrl+Alt+F** — найти все коды на экране под курсором.
-- **Win+Shift+T** — обвести любой текст → распознать и скопировать (встроенное распознавание Windows, русский и английский).
+- **Win+Shift+T** — обвести любой текст → распознать и скопировать (русский и английский, без интернета).
 - **F1** — скриншот области: **закрепить поверх всех окон**, скопировать картинку, сохранить или распознать в нём код/текст.
 - **Ctrl+Alt+R** — **запись экрана** выделенной области в MP4 или GIF, с паузой; файл сразу в буфере обмена.
 - **Проверка GS1** по самому символу (FNC1 в начале, идентификатор `]d2`), а не по тексту: обычный DataMatrix с «похожим» текстом получит «Не GS1».
@@ -135,7 +135,9 @@
 
 ## Распознавание текста
 
-Используется встроенный распознаватель Windows (`Windows.Media.Ocr`, тот же, что в PowerToys). Для русского текста в Windows должен быть установлен модуль распознавания русского языка:
+Основной движок — модели [PP-OCRv5](https://github.com/PaddlePaddle/PaddleOCR) для русского и английского. Они входят в установщик и работают без интернета; снимки никуда не отправляются. Похожие знаки (`0` и `О`, `l` и `1`, `S` и `5`) движок иногда путает, поэтому серийные номера надёжнее брать из самого кода.
+
+В «Настройках» можно вернуть встроенный распознаватель Windows (`Windows.Media.Ocr`, тот же, что в PowerToys). Для русского текста в Windows должен быть установлен модуль распознавания русского языка:
 
 ```powershell
 # PowerShell от администратора
@@ -208,6 +210,9 @@ docs/                     скриншоты
 | [Pillow](https://python-pillow.org) | обработка изображений | MIT-CMU |
 | [mss](https://github.com/BoboTiG/python-mss) | снимок экрана | MIT |
 | [pystray](https://github.com/moses-palmer/pystray) | значок в трее | LGPL-3.0 |
+| [PP-OCRv5](https://github.com/PaddlePaddle/PaddleOCR) | модели распознавания текста | Apache-2.0 |
+| [ONNX Runtime](https://github.com/microsoft/onnxruntime) | запуск моделей | MIT |
+| [NumPy](https://numpy.org) | вычисления для моделей | BSD-3-Clause |
 | [PyWinRT](https://github.com/pywinrt/pywinrt) | доступ к распознаванию текста Windows | MIT |
 | [FFmpeg](https://ffmpeg.org) через [imageio-ffmpeg](https://github.com/imageio/imageio-ffmpeg) | кодирование записи экрана (H.264, GIF) | GPL (сборка с x264), BSD-2 |
 | [Python](https://www.python.org), Tcl/Tk ([conda-forge](https://conda-forge.org)) | среда выполнения в установщике | PSF, Tcl/Tk license |

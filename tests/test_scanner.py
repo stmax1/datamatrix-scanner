@@ -1410,3 +1410,35 @@ def test_settings_page(monkeypatch, tmp_path):
     finally:
         for k in ("THEME", "BEEP", "HOTKEY_REC"): setattr(m, k, m.DEFAULTS[k])
         m.apply_theme(); r.destroy()
+
+
+def test_new_ocr_rows_and_tidy():
+    """Новый движок: сборка строк и поправки текста — без моделей."""
+    p = lambda y, x0, x1, t: (y, y + 20, x0, x1, t, 0.9)
+    rows = m.ocr_rows([p(52, 10, 90, "вторая"), p(11, 300, 380, "справа"), p(10, 10, 90, "слева")])
+    assert [m.ocr_row_text(r) for r in rows] == ["слева  справа", "вторая"]
+    assert m.ocr_row_text([p(0, 0, 90, "Esc —"), p(0, 85, 200, "- отменить")]) == "Esc — отменить"
+    assert m.ocr_tidy("Ошибка Ох80070005") == "Ошибка 0x80070005"
+    assert m.ocr_tidy("Файл C:ProgramData|Agent)config.json") == "Файл C:\\ProgramData\\Agent\\config.json"
+    for same in ("https://example.com/a", "(01)04600000000008(21)A(93)b", "в 10:45", "C: диск", "if (a) {b}"):
+        assert m.ocr_tidy(same) == same
+
+
+def test_new_ocr_reads_and_falls_back(monkeypatch):
+    """Русский, английский и смесь читаются без ошибок, наклон до 4° тоже; сломался движок — читает встроенный."""
+    pytest.importorskip("onnxruntime")
+    if not m.OCR_MODELS: pytest.skip("нет моделей")
+    from PIL import ImageDraw, ImageFont
+    try: ft = ImageFont.truetype("segoeui.ttf", 18)
+    except OSError: pytest.skip("нет шрифта Windows")
+    want = ["Служба печати остановлена (код 1067)", "Подключение к SQL Server 2019 завершено"]
+    im = Image.new("RGB", (460, 90), "#1e1e1e"); d = ImageDraw.Draw(im)
+    for i, l in enumerate(want): d.text((14, 12 + 34 * i), l, font=ft, fill="#ddd")
+    monkeypatch.setattr(m, "OCR_ENGINE", "new"); monkeypatch.setattr(m, "ocr_debug", lambda *a: None)
+    assert m.run_ocr(im) == (want, "ru+en")
+    assert m.run_ocr(im.rotate(4, Image.BICUBIC, expand=True, fillcolor="#1e1e1e"))[0] == want
+    assert m.run_ocr(Image.new("RGB", (200, 80), "white"))[0] == []
+    monkeypatch.setattr(m, "run_system_ocr", lambda img: (["старый"], "ru"))
+    monkeypatch.setattr(m, "run_paddle", lambda img: 1 / 0); assert m.run_ocr(im) == (["старый"], "ru")
+    monkeypatch.setattr(m, "run_paddle", lambda img: ["новый"]); monkeypatch.setattr(m, "OCR_ENGINE", "system")
+    assert m.run_ocr(im) == (["старый"], "ru")

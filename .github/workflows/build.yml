@@ -23,7 +23,7 @@ jobs:
       - name: Зависимости
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q python3-tk
-          pip install zxing-cpp pillow mss pytest   # без pystray/pynput: тестам окно не нужно
+          pip install zxing-cpp pillow mss numpy pytest   # без pystray/pynput: тестам окно не нужно
       - name: Тесты
         run: pytest -q
 
@@ -76,7 +76,7 @@ jobs:
           $setup = Get-ChildItem dist\DataMatrixScanner-Setup-*.exe
           Start-Process $setup.FullName -ArgumentList '/S' -Wait
           $d = "$env:LOCALAPPDATA\Programs\DataMatrixScanner"
-          foreach ($f in 'DataMatrixScanner.exe', 'python.exe', 'Uninstall.exe', 'app\dm_hotkey.py', 'app\installed.flag') {
+          foreach ($f in 'DataMatrixScanner.exe', 'python.exe', 'Uninstall.exe', 'app\dm_hotkey.py', 'app\installed.flag', 'Lib\ocr-models\rec.onnx') {
             if (-not (Test-Path "$d\$f")) { throw "после установки нет $f" } }
           if ((Get-FileHash "$d\app\dm_hotkey.py").Hash -ne (Get-FileHash dist\dm_hotkey.py).Hash) { throw 'в установщике не тот файл программы' }
       - name: Распознавание установленной программой
@@ -98,7 +98,7 @@ jobs:
           $py = "$env:LOCALAPPDATA\Programs\DataMatrixScanner\python.exe"
           python -m pip install -q --target "$env:RUNNER_TEMP\pt" --python-version 3.12 --only-binary=:all: pytest
           $env:PYTHONPATH = "$env:RUNNER_TEMP\pt"
-          & $py -m pytest -q -p no:cacheprovider
+          & $py -m pytest -q -p no:cacheprovider -rs
           if ($LASTEXITCODE) { throw 'тесты не прошли' }
       - name: Удаление
         run: |
