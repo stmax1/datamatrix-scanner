@@ -15,7 +15,9 @@
         Write-Host 'Устанавливаю...'
         $p = Start-Process $f -ArgumentList '/S' -Wait -PassThru      # целостность файла установщик проверяет сам
         if ($p.ExitCode) { throw "Установщик вернул ошибку $($p.ExitCode)" }
-    } finally { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
+    }
+    # не Remove-Item: при коротком TEMP (C:\Users\M7031~1.ZOR\...) он падает, несмотря на SilentlyContinue, и прячет настоящий итог
+    finally { try { [IO.File]::Delete($f) } catch { } }
     $d = Join-Path $env:LOCALAPPDATA 'Programs\DataMatrixScanner'
     Start-Process "$d\DataMatrixScanner.exe" -ArgumentList "`"$d\app\dm_hotkey.py`""
     Write-Host 'Готово: сканер запущен, значок в трее.' -ForegroundColor Green
